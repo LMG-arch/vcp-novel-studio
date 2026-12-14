@@ -1,0 +1,9 @@
+{
+  "name": "vcp-novel-studio",
+  "version": "1.0.0",
+  "description": "VCP 小说书库内置应用（竹轩藏书阁 3D 书架 + 分支思维导图时间线 + 划词 AI 对话改稿）与「惊鸿」Agent 人设模板",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test tests/repo-integrity.test.js"
+  }
+}

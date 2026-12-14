@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: file:; frame-src 'self' file:;">
+    <title>小说书库 · 藏书阁</title>
+    <link rel="stylesheet" href="../styles/themes.css">
+    <link rel="stylesheet" href="novel.css">
+    <script src="../vendor/marked.min.js"></script>
+</head>
+<body>
+    <header id="title-bar">
+        <div class="title-left">
+            <button id="back-shelf-btn" class="tb-btn" type="button" hidden title="返回立体书架">← 书架</button>
+            <span class="app-seal" aria-hidden="true">藏书</span>
+            <div class="title-stack">
+                <span id="header-title" class="title">藏书阁 · 小说书库</span>
+                <span id="header-subtitle" class="subtitle">D:\小说 · 卷帙浩繁，藏于青阁</span>
+            </div>
+        </div>
+
+        <nav id="workspace-nav" class="workspace-nav" hidden aria-label="书库视图切换">
+            <button class="nav-pill active" type="button" data-subview="files">仓库大纲与文本</button>
+            <button class="nav-pill" type="button" data-subview="timeline">分支时间线导图 <span id="tl-dirty-dot" class="dirty-dot" hidden></span></button>
+            <button class="nav-pill" type="button" data-subview="editlogs">修改记录 <span id="pending-log-badge" class="count-badge" hidden>0</span></button>
+        </nav>
+
+        <div class="title-right">
+            <button id="shelf-ambiance-btn" class="tb-btn subtle" type="button" title="切换竹轩昼光（仿惊鸿原画水榭晨光）/ 月夜意境">昼轩晴岚</button>
+            <button id="refresh-btn" class="icon-btn" type="button" title="刷新书库" aria-label="刷新书库">⟳</button>
+            <span class="divider"></span>
+            <button id="minimize-btn" class="icon-btn" type="button" title="最小化" aria-label="最小化">—</button>
+            <button id="maximize-btn" class="icon-btn" type="button" title="最大化" aria-label="最大化">☐</button>
+            <button id="close-btn" class="icon-btn danger" type="button" title="关闭" aria-label="关闭">✕</button>
+        </div>
+    </header>
+
+    <main id="app-main">
+        <!-- ==================== 视图一：竹轩古风 3D 藏书架 ==================== -->
+        <section id="view-bookshelf" class="view-section active" aria-label="立体书架">
+            <div class="shelf-toolbar">
+                <div class="toolbar-group">
+                    <input id="shelf-search" class="search-input" type="search" placeholder="搜索书名、简介或题材..." autocomplete="off" aria-label="搜索小说">
+                    <div id="genre-filters" class="chip-group" role="tablist" aria-label="题材筛选">
+                        <button class="filter-chip active" type="button" data-genre="all">全部典籍</button>
+                        <button class="filter-chip" type="button" data-genre="仙侠玄幻">仙侠玄幻</button>
+                        <button class="filter-chip" type="button" data-genre="科幻">科幻</button>
+                        <button class="filter-chip" type="button" data-genre="历史同人">历史同人</button>
+                    </div>
+                </div>
+                <div class="toolbar-group">
+                    <button id="create-sample-book-btn" class="btn secondary" type="button" title="创建一套含分支时间线与完整得失档案的示范藏书">生成示范藏书</button>
+                    <button id="open-new-book-btn" class="btn primary" type="button">+ 新建作品</button>
+                </div>
+            </div>
+
+            <div id="shelf-stage" class="shelf-stage">
+                <!-- 书阁外竹影天光 SVG 意境衬底（源自惊鸿竹轩水榭画境，极低饱和透光呈现） -->
+                <svg class="bamboo-courtyard-bg" viewBox="0 0 1200 720" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+                    <defs>
+                        <radialGradient id="courtyardSun" cx="78%" cy="18%" r="55%">
+                            <stop offset="0%" stop-color="var(--nv-sun-core)" />
+                            <stop offset="62%" stop-color="var(--nv-sun-mid)" />
+                            <stop offset="100%" stop-color="transparent" />
+                        </radialGradient>
+                        <linearGradient id="bambooStalk" x1="0%" y1="0%" x2="0%" y2="100%">
+                            <stop offset="0%" stop-color="var(--nv-bamboo-light)" />
+                            <stop offset="100%" stop-color="var(--nv-bamboo-dark)" />
+                        </linearGradient>
+                    </defs>
+                    <rect width="1200" height="720" fill="url(#courtyardSun)" />
+                    <!-- 远景飞檐水榭轮廓 -->
+                    <path d="M900 135 Q1020 112 1185 88 L1195 104 Q1035 128 910 146 Z" fill="var(--nv-eave)" />
+                    <path d="M940 144 H1165 V210 H940 Z" fill="var(--nv-eave)" opacity="0.4" />
+                    <!-- 翠竹主干与竹节 -->
+                    <g stroke="url(#bambooStalk)" fill="none" stroke-linecap="round" opacity="0.72">
+                        <path d="M1045 720 Q1058 460 1098 20" stroke-width="11" />
+                        <path d="M1115 720 Q1098 440 1072 10" stroke-width="8" />
+                        <path d="M975 720 Q992 500 1020 120" stroke-width="6" />
+                        <path d="M1160 720 Q1142 520 1168 180" stroke-width="5" />
+                        <path d="M72 720 Q90 480 62 40" stroke-width="7" opacity="0.45" />
+                    </g>
+                    <!-- 摇曳竹叶剪影 -->
+                    <g fill="var(--nv-bamboo-leaf)" opacity="0.58">
+                        <path d="M1065 160 Q1000 145 965 182 Q1018 178 1065 160 Z" />
+                        <path d="M1068 164 Q1015 190 980 232 Q1035 208 1068 164 Z" />
+                        <path d="M1085 240 Q1028 215 992 252 Q1045 248 1085 240 Z" />
+                        <path d="M1082 246 Q1135 215 1178 242 Q1132 256 1082 246 Z" />
+                        <path d="M1012 290 Q950 280 912 315 Q968 308 1012 290 Z" />
+                        <path d="M1016 296 Q970 330 946 368 Q995 340 1016 296 Z" />
+                        <path d="M1110 345 Q1162 325 1196 355 Q1145 362 1110 345 Z" />
+                        <path d="M1040 420 Q985 408 948 442 Q1004 436 1040 420 Z" />
+                        <path d="M84 185 Q140 165 182 198 Q132 204 84 185 Z" opacity="0.55" />
+                        <path d="M82 190 Q125 218 158 255 Q110 230 82 190 Z" opacity="0.55" />
+                        <path d="M98 310 Q152 296 190 326 Q142 332 98 310 Z" opacity="0.45" />
+                    </g>
+                </svg>
+
+                <div class="guofeng-cabinet">
+                    <!-- 宋式半卷湘妃竹帘 + 左右直棂透光格窗 -->
+                    <div class="bamboo-blind" aria-hidden="true">
+                        <div class="blind-roll"></div>
+                        <span class="blind-cord left"></span>
+                        <span class="blind-cord right"></span>
+                    </div>
+                    <div class="cabinet-window-lattice" aria-hidden="true">
+                        <div class="lattice-wing left"></div>
+                        <div class="lattice-center"></div>
+                        <div class="lattice-wing right"></div>
+                    </div>
+
+                    <div class="cabinet-lintel" aria-hidden="true">
+                        <span class="lintel-beam"></span>
+                        <div class="lintel-plaque">
+                            <span class="plaque-title">竹轩藏书阁</span>
+                            <span class="plaque-seal">惊鸿</span>
+                        </div>
+                        <span class="lintel-beam"></span>
+                    </div>
+
+                    <div id="bookshelf-grid" class="bookshelf-grid"></div>
+                    <div id="shelf-empty" class="empty-state" hidden>
+                        <div class="empty-ornament">卷</div>
+                        <h3>竹轩尚虚，待君落墨开卷</h3>
+                        <p>可在 <code>D:\小说</code> 下新建第一部作品仓库，或先置入一部示范藏书体验宋韵书阁陈列与选词改稿。</p>
+                        <div class="empty-actions">
+                            <button id="empty-new-book-btn" class="btn primary" type="button">+ 新建第一部作品</button>
+                            <button id="empty-sample-btn" class="btn secondary" type="button">生成示范藏书《沧海问剑》</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- ==================== 视图二：单书仓库工作区 ==================== -->
+        <section id="view-workspace" class="view-section" hidden aria-label="小说仓库详情">
+            <!-- 子视图 A：目录大纲 + 阅读/编辑 -->
+            <div id="subview-files" class="subview active">
+                <aside class="repo-sidebar panel">
+                    <div class="repo-sidebar-head">
+                        <div class="repo-book-brief">
+                            <div id="ws-book-title" class="ws-book-title">《书名》</div>
+                            <div id="ws-book-meta" class="ws-book-meta">连载中 · 0 字</div>
+                        </div>
+                        <button id="edit-book-meta-btn" class="icon-btn small" type="button" title="修改封面与简介" aria-label="修改书籍信息">✎</button>
+                    </div>
+
+                    <div class="quick-create-bar">
+                        <button id="quick-new-char-btn" class="btn mini" type="button">+ 新建角色</button>
+                        <button id="quick-new-chap-btn" class="btn mini" type="button">+ 新建章节</button>
+                    </div>
+
+                    <div class="outline-search-wrap">
+                        <input id="outline-search" class="search-input compact" type="search" placeholder="过滤目录大纲..." autocomplete="off" aria-label="过滤目录大纲">
+                    </div>
+
+                    <div id="repo-outline-tree" class="outline-tree" role="tree" aria-label="小说仓库目录大纲"></div>
+                </aside>
+
+                <div class="repo-editor-pane panel">
+                    <div class="editor-topbar">
+                        <div class="editor-file-info">
+                            <span id="current-file-path" class="file-path-pill">请选择左侧目录文件</span>
+                            <span id="file-dirty-badge" class="dirty-badge" hidden>未保存</span>
+                            <span id="file-readonly-badge" class="readonly-badge" hidden>历史快照（只读）</span>
+                        </div>
+                        <div class="editor-actions">
+                            <div class="mode-switch" role="group" aria-label="视图模式">
+                                <button class="mode-btn active" type="button" data-editor-mode="preview">阅读</button>
+                                <button class="mode-btn" type="button" data-editor-mode="split">双栏</button>
+                                <button class="mode-btn" type="button" data-editor-mode="edit">源码编辑</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div id="file-context-hint" class="context-hint" hidden></div>
+
+                    <div id="editor-body" class="editor-body mode-preview">
+                        <div id="markdown-preview" class="markdown-preview"></div>
+                        <textarea id="markdown-source" class="markdown-source" spellcheck="false" placeholder="在此直接编写或修改设定、大纲、角色档案与正文..."></textarea>
+                    </div>
+
+                    <!-- 划词浮动快捷条（在阅读或源码中选中文字后即时显现） -->
+                    <div id="selection-action-bar" class="selection-action-bar" hidden role="toolbar" aria-label="选中文字 AI 协同动作">
+                        <span id="sel-char-count" class="sel-count">0 字</span>
+                        <button id="sel-open-chat-btn" class="sel-btn primary" type="button">✨ 与 Agent 对话修改</button>
+                        <button class="sel-btn" type="button" data-quick-ask="polish">润色</button>
+                        <button class="sel-btn" type="button" data-quick-ask="expand">扩写</button>
+                        <button class="sel-btn" type="button" data-quick-ask="continuity">查吃书</button>
+                    </div>
+
+                    <div id="editor-savebar" class="editor-savebar">
+                        <input id="edit-remark-input" class="remark-input" type="text" placeholder="本次修改摘要（将自动写入文件文末备注与 11_用户修改记录.md）" autocomplete="off">
+                        <label class="snapshot-toggle" title="保存前先在 快照备份/ 留存一份旧版副本">
+                            <input id="create-snapshot-cb" type="checkbox"> 存旧版快照
+                        </label>
+                        <button id="save-file-btn" class="btn primary" type="button" disabled>保存并记录修改</button>
+                    </div>
+                </div>
+
+                <!-- 可拖动 / 可真正分栏停靠的 Agent 划词改稿对话小窗 -->
+                <aside id="agent-chat-popover" class="agent-chat-popover panel" hidden aria-label="Agent 划词改稿小窗">
+                    <div id="ac-drag-handle" class="ac-header">
+                        <div class="ac-agent-ident">
+                            <div class="ac-avatar-wrap">
+                                <img id="ac-agent-avatar" class="ac-avatar" alt="Agent 头像" hidden>
+                                <span id="ac-agent-fallback" class="ac-avatar-fallback">惊</span>
+                            </div>
+                            <div class="ac-selectors">
+                                <select id="ac-agent-select" class="ac-select" aria-label="选择协同 Agent"></select>
+                                <select id="ac-model-select" class="ac-select compact" aria-label="选择对话模型"></select>
+                            </div>
+                        </div>
+                        <div class="ac-win-actions">
+                            <button id="ac-dock-btn" class="icon-btn small" type="button" title="切换右侧分栏停靠 / 自由悬浮">◧</button>
+                            <button id="ac-clear-btn" class="icon-btn small" type="button" title="清空当前小窗对话">↺</button>
+                            <button id="ac-close-btn" class="icon-btn small" type="button" title="关闭对话小窗" aria-label="关闭">✕</button>
+                        </div>
+                    </div>
+
+                    <div class="ac-quote-card">
+                        <div class="ac-quote-head">
+                            <span id="ac-quote-meta" class="ac-quote-meta">已绑定选中片段</span>
+                            <div class="ac-quote-ops">
+                                <button id="ac-rebind-sel-btn" class="ac-mini-link" type="button" title="以当前文章里新选中的文字替换下方参照">↻ 更新选区</button>
+                                <button id="ac-toggle-quote-btn" class="ac-mini-link" type="button">收起</button>
+                            </div>
+                        </div>
+                        <blockquote id="ac-quote-text" class="ac-quote-text"></blockquote>
+                        <div id="ac-readonly-warn" class="ac-readonly-warn" hidden>当前为只读历史快照，仅支持探讨思路或复制修改稿。</div>
+                    </div>
+
+                    <div id="ac-messages" class="ac-messages"></div>
+
+                    <div class="ac-composer">
+                        <div class="ac-quick-prompts">
+                            <button class="ac-chip" type="button" data-ac-prompt="请保持原文剧情和人称，帮我润色这段的文笔与画面呼吸感，给出可直接替换的 &lt;revise&gt; 版本。">润色文风</button>
+                            <button class="ac-chip" type="button" data-ac-prompt="请结合前文语境扩写这一段的动作神态或环境渲染，保留所有伏笔细节，给出 &lt;revise&gt; 版本。">扩写细节</button>
+                            <button class="ac-chip" type="button" data-ac-prompt="这段对话/心理描写有些干涩，请按人物真实性格重写得更有张力，给出 &lt;revise&gt; 版本。">打磨台词</button>
+                            <button class="ac-chip" type="button" data-ac-prompt="帮我检查这段内容在时间线、道具得失和人物设定上是否有矛盾或漏洞？如有请直接给出修正版。">逻辑体检</button>
+                        </div>
+                        <div class="ac-input-row">
+                            <textarea id="ac-input" class="ac-input" rows="2" placeholder="对选中这段话有什么修改想法？直接和惊鸿说说（Enter 发送，Shift+Enter 换行）"></textarea>
+                            <button id="ac-send-btn" class="btn primary ac-send-btn" type="button">发送</button>
+                        </div>
+                    </div>
+                </aside>
+            </div>
+
+            <!-- 子视图 B：思维导图式分支时间线 -->
+            <div id="subview-timeline" class="subview" hidden>
+                <div class="tl-toolbar panel">
+                    <div class="tl-controls-left">
+                        <select id="tl-branch-filter" class="tl-select" aria-label="按分支筛选">
+                            <option value="all">全部分支</option>
+                        </select>
+                        <select id="tl-char-filter" class="tl-select" aria-label="按角色高亮筛选">
+                            <option value="all">全部角色（高亮联动）</option>
+                        </select>
+                        <label class="tl-check">
+                            <input id="tl-major-only" type="checkbox"> 仅看 ★ 重大节点
+                        </label>
+                        <button id="tl-add-branch-btn" class="btn mini" type="button">+ 新建分支</button>
+                        <button id="tl-add-root-btn" class="btn mini" type="button">+ 新增主线节点</button>
+                    </div>
+                    <div class="tl-controls-right">
+                        <button id="tl-zoom-out" class="icon-btn small" type="button" title="缩小">－</button>
+                        <span id="tl-zoom-label" class="zoom-label">100%</span>
+                        <button id="tl-zoom-in" class="icon-btn small" type="button" title="放大">＋</button>
+                        <button id="tl-fit-btn" class="btn mini" type="button">重置视野</button>
+                        <button id="tl-save-btn" class="btn primary" type="button" disabled>保存时间线</button>
+                    </div>
+                </div>
+
+                <div class="tl-main-wrap">
+                    <div id="tl-viewport" class="tl-viewport panel">
+                        <div id="tl-legend" class="tl-legend"></div>
+                        <div id="tl-stage" class="tl-stage">
+                            <svg id="tl-edges" class="tl-edges"></svg>
+                            <div id="tl-nodes" class="tl-nodes"></div>
+                        </div>
+                        <div class="tl-hint">提示：按住空白处拖拽画布 · 滚轮缩放 · 点击节点可查看人物/前因后果并直接在线拉分支修改</div>
+                    </div>
+
+                    <aside id="tl-drawer" class="tl-drawer panel" hidden aria-label="时间节点详情编辑器">
+                        <div class="drawer-head">
+                            <h3>时间节点详情</h3>
+                            <button id="tl-drawer-close" class="icon-btn small" type="button" aria-label="关闭详情">✕</button>
+                        </div>
+                        <form id="tl-node-form" class="drawer-form">
+                            <div class="form-row">
+                                <label>事件标题 <input id="tln-title" type="text" required></label>
+                            </div>
+                            <div class="form-grid-2">
+                                <label>时间点 / 纪年 <input id="tln-time" type="text" placeholder="如：元历三年·秋"></label>
+                                <label>发生地点 <input id="tln-location" type="text" placeholder="如：南山青崖观"></label>
+                            </div>
+                            <div class="form-grid-2">
+                                <label>所属分支
+                                    <select id="tln-branch"></select>
+                                </label>
+                                <label>对应章节 <input id="tln-chapter" type="text" placeholder="如：第001章"></label>
+                            </div>
+                            <div class="form-grid-2">
+                                <label>前置父节点（接续来源）
+                                    <select id="tln-parent"></select>
+                                </label>
+                                <label>汇入节点（分支合流，可选）
+                                    <select id="tln-merge"></select>
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label class="inline-switch">
+                                    <input id="tln-major" type="checkbox"> ★ 设为重大历史 / 主线转折节点
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label>涉及人物（用逗号或顿号分隔）
+                                    <input id="tln-chars" type="text" placeholder="如：沈砚, 柳清霜">
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label>触发原因（前因）
+                                    <textarea id="tln-cause" rows="2" placeholder="此事为何会发生？"></textarea>
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label>事件详情经过
+                                    <textarea id="tln-desc" rows="3" placeholder="具体发生了什么？"></textarea>
+                                </label>
+                            </div>
+                            <div class="form-row">
+                                <label>连锁后果 / 物品得失 / 关联伏笔
+                                    <textarea id="tln-outcome" rows="2" placeholder="引发了什么后果或埋下什么伏笔？"></textarea>
+                                </label>
+                            </div>
+                            <div class="drawer-actions">
+                                <button id="tln-extend-btn" class="btn secondary" type="button">+ 顺延下一节点</button>
+                                <button id="tln-fork-btn" class="btn secondary" type="button">⑂ 从此处拉分支</button>
+                                <button id="tln-apply-btn" class="btn primary" type="submit">更新节点</button>
+                            </div>
+                        </form>
+                    </aside>
+                </div>
+            </div>
+
+            <!-- 子视图 C：用户修改记录（供惊鸿整理） -->
+            <div id="subview-editlogs" class="subview" hidden>
+                <div class="logs-panel panel">
+                    <div class="logs-header">
+                        <div>
+                            <h3>用户修改记录队列（与「惊鸿」Agent 协同整理）</h3>
+                            <p class="muted">你在书架或导图上做过的所有手动更改都会记入此处。复制待整理摘要发给惊鸿，她会自动核对关联设定、人物得失与时间线。</p>
+                        </div>
+                        <div class="logs-actions">
+                            <button id="copy-prompt-for-agent-btn" class="btn primary" type="button">复制「致惊鸿的整理摘要」</button>
+                            <button id="mark-all-synced-btn" class="btn secondary" type="button">全部标为已整理</button>
+                        </div>
+                    </div>
+                    <div id="editlogs-list" class="editlogs-list"></div>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <!-- 通用翻页入库过渡浮层 -->
+    <div id="book-open-overlay" class="book-open-overlay" hidden aria-hidden="true">
+        <div id="opening-book-stage" class="opening-book-stage">
+            <div class="opening-book-cover">
+                <span id="opening-book-title"></span>
+                <span id="opening-book-genre" class="opening-book-genre"></span>
+            </div>
+            <div class="opening-book-pages"></div>
+        </div>
+    </div>
+
+    <!-- 模态弹窗：新建作品 -->
+    <div id="modal-new-book" class="modal-backdrop" hidden>
+        <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-new-book-title">
+            <div class="modal-head">
+                <h3 id="modal-new-book-title">新建小说仓库</h3>
+                <button class="icon-btn small" type="button" data-close-modal aria-label="关闭">✕</button>
+            </div>
+            <form id="form-new-book" class="modal-form">
+                <label>书名（将创建目录 <code>D:\小说\&lt;书名&gt;</code>）
+                    <input id="nb-title" type="text" required placeholder="例如：太清问道录">
+                </label>
+                <div class="form-grid-2">
+                    <label>题材类型
+                        <select id="nb-genre">
+                            <option value="仙侠玄幻">仙侠玄幻</option>
+                            <option value="科幻">科幻</option>
+                            <option value="历史同人">历史同人</option>
+                            <option value="诡秘悬疑">诡秘悬疑</option>
+                            <option value="其他">其他</option>
+                        </select>
+                    </label>
+                    <label>封面装帧色系
+                        <select id="nb-theme">
+                            <option value="xianxia">翠微竹青（竹林青缥）</option>
+                            <option value="ink">月白素笺（竹轩白绫）</option>
+                            <option value="scifi">天缥苍靛（星夜青靛）</option>
+                            <option value="mystery">烟岚藕紫（暮紫烟纱）</option>
+                            <option value="history">沉檀朱墨（沉香绛褐）</option>
+                        </select>
+                    </label>
+                </div>
+                <label>作者署名
+                    <input id="nb-author" type="text" value="作者">
+                </label>
+                <label>一句话简介
+                    <textarea id="nb-summary" rows="3" placeholder="故事的核心冲突或开篇设想..."></textarea>
+                </label>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-close-modal>取消</button>
+                    <button class="btn primary" type="submit">创建完整书库</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 模态弹窗：新建角色 -->
+    <div id="modal-new-char" class="modal-backdrop" hidden>
+        <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-new-char-title">
+            <div class="modal-head">
+                <h3 id="modal-new-char-title">新建角色档案（含得失与功法账本）</h3>
+                <button class="icon-btn small" type="button" data-close-modal aria-label="关闭">✕</button>
+            </div>
+            <form id="form-new-char" class="modal-form">
+                <label>角色姓名 <input id="nc-name" type="text" required placeholder="例如：苏暮雪"></label>
+                <div class="form-grid-2">
+                    <label>故事定位 <input id="nc-role" type="text" value="重要配角" placeholder="主角/盟友/反派"></label>
+                    <label>所属阵营 <input id="nc-faction" type="text" placeholder="宗门/朝廷/星舰"></label>
+                </div>
+                <label>性格核心与执念 <textarea id="nc-summary" rows="3" placeholder="她的性格底色、愿望与行事逻辑..."></textarea></label>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-close-modal>取消</button>
+                    <button class="btn primary" type="submit">创建档案</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 模态弹窗：新建章节 -->
+    <div id="modal-new-chap" class="modal-backdrop" hidden>
+        <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-new-chap-title">
+            <div class="modal-head">
+                <h3 id="modal-new-chap-title">新建正文章节</h3>
+                <button class="icon-btn small" type="button" data-close-modal aria-label="关闭">✕</button>
+            </div>
+            <form id="form-new-chap" class="modal-form">
+                <label>章节标题 <input id="nch-title" type="text" required placeholder="例如：风雪夜归人"></label>
+                <label>指定章号（留空则自动顺延） <input id="nch-no" type="number" min="1" placeholder="自动递增"></label>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-close-modal>取消</button>
+                    <button class="btn primary" type="submit">创建章节并打开</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 模态弹窗：修改书籍封面与简介 -->
+    <div id="modal-edit-meta" class="modal-backdrop" hidden>
+        <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-edit-meta-title">
+            <div class="modal-head">
+                <h3 id="modal-edit-meta-title">修改典籍封面与简介</h3>
+                <button class="icon-btn small" type="button" data-close-modal aria-label="关闭">✕</button>
+            </div>
+            <form id="form-edit-meta" class="modal-form">
+                <div class="form-grid-2">
+                    <label>题材类型 <input id="em-genre" type="text"></label>
+                    <label>状态 <input id="em-status" type="text"></label>
+                </div>
+                <label>封面装帧色系
+                    <select id="em-theme">
+                        <option value="xianxia">翠微竹青（竹林青缥）</option>
+                        <option value="ink">月白素笺（竹轩白绫）</option>
+                        <option value="scifi">天缥苍靛（星夜青靛）</option>
+                        <option value="mystery">烟岚藕紫（暮紫烟纱）</option>
+                        <option value="history">沉檀朱墨（沉香绛褐）</option>
+                    </select>
+                </label>
+                <label>简介 <textarea id="em-summary" rows="3"></textarea></label>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-close-modal>取消</button>
+                    <button class="btn primary" type="submit">保存封面设定</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- 模态弹窗：新建时间线分支 -->
+    <div id="modal-new-branch" class="modal-backdrop" hidden>
+        <div class="modal-card panel" role="dialog" aria-modal="true" aria-labelledby="modal-new-branch-title">
+            <div class="modal-head">
+                <h3 id="modal-new-branch-title">新建时间线分支</h3>
+                <button class="icon-btn small" type="button" data-close-modal aria-label="关闭">✕</button>
+            </div>
+            <form id="form-new-branch" class="modal-form">
+                <label>分支名称 <input id="nbr-name" type="text" required placeholder="例如：反派谢无咎暗线"></label>
+                <div class="form-grid-2">
+                    <label>分支性质
+                        <select id="nbr-type">
+                            <option value="shadow">暗线布局</option>
+                            <option value="pov">多视角并行线</option>
+                            <option value="whatif">如果线（分支推演）</option>
+                            <option value="main">主线支脉</option>
+                        </select>
+                    </label>
+                    <label>曲线配色
+                        <input id="nbr-color" type="color" value="#6cd4ff">
+                    </label>
+                </div>
+                <div class="modal-foot">
+                    <button class="btn secondary" type="button" data-close-modal>取消</button>
+                    <button class="btn primary" type="submit">创建分支</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div id="toast" class="toast" hidden role="status"></div>
+
+    <script src="novel.js"></script>
+</body>
+</html>

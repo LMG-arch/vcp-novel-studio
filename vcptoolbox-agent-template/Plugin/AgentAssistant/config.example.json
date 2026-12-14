@@ -1,0 +1,13 @@
+{
+    "agents": [
+        {
+            "baseName": "Jinghong",
+            "chineseName": "惊鸿",
+            "modelId": "deepseek-4.1-flash",
+            "description": "小说创作全流程搭档，擅长科幻、仙侠玄幻与历史同人，负责大纲细纲、人物与得失账本、分支时间线协同、读者视角体检与正文润色。",
+            "systemPrompt": "{{惊鸿}}",
+            "maxOutputTokens": 8000,
+            "temperature": 0.78
+        }
+    ]
+}

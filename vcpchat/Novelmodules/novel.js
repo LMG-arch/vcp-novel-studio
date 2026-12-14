@@ -1,0 +1,1838 @@
+// Novelmodules/novel.js
+// 小说书库插件：3D 三视角书架、仓库大纲编辑、思维导图式分支时间线与修改记录协同。
+'use strict';
+
+const api = window.utilityAPI || window.electronAPI;
+
+const state = {
+    books: [],
+    shelfQuery: '',
+    shelfGenre: 'all',
+    currentBookId: null,
+    workspace: null,
+    activeSubview: 'files', // files | timeline | editlogs
+    activeFilePath: null,
+    savedContent: '',
+    currentContent: '',
+    fileDirty: false,
+    fileReadonly: false,
+    editorMode: 'preview', // preview | split | edit
+    outlineQuery: '',
+
+    // 时间线状态
+    timeline: null,
+    tlDirty: false,
+    tlSelectedId: null,
+    tlBranchFilter: 'all',
+    tlCharFilter: 'all',
+    tlMajorOnly: false,
+    tlScale: 1,
+    tlPanX: 48,
+    tlPanY: 64,
+    tlNodePositions: new Map(),
+
+    // 划词 Agent 协同改稿小窗状态
+    pendingSelection: null,
+    acAgents: [],
+    acModels: [],
+    acLoaded: false,
+    acAgentId: '',
+    acModel: '',
+    acDocked: false,
+    acStreaming: false,
+    acRequestId: null,
+    acContext: null,
+    acMessages: [],
+    acStreamUnsub: null,
+};
+
+const $ = id => document.getElementById(id);
+
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, ch => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    }[ch]));
+}
+
+async function call(promise) {
+    const res = await promise;
+    if (!res?.success) throw new Error(res?.error || '操作失败');
+    return res.data;
+}
+
+let toastTimer = null;
+function toast(message, type = 'info') {
+    const el = $('toast');
+    if (!el) return;
+    el.textContent = message;
+    el.className = `toast ${type}`;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, type === 'error' ? 4800 : 2600);
+}
+
+function renderMarkdownSafe(md) {
+    const html = window.marked ? window.marked.parse(String(md || '')) : `<pre>${escapeHtml(md)}</pre>`;
+    const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
+    doc.querySelectorAll('script, style, iframe, object, embed').forEach(el => el.remove());
+    doc.querySelectorAll('*').forEach(el => {
+        for (const attr of Array.from(el.attributes)) {
+            const name = attr.name.toLowerCase();
+            if (name.startsWith('on') || (name === 'href' && /^\s*javascript:/i.test(attr.value))) {
+                el.removeAttribute(attr.name);
+            }
+        }
+    });
+    return doc.body.firstElementChild ? doc.body.firstElementChild.innerHTML : '';
+}
+
+const GUOFENG_PALETTES = {
+    xianxia: { spine: '#2d4a44', coverFrom: '#385b54', coverTo: '#1c312d', accent: '#d3bd8e', text: '#f5efe2' },
+    scifi: { spine: '#24364a', coverFrom: '#2f4760', coverTo: '#172534', accent: '#b7c9d8', text: '#f0f4f8' },
+    history: { spine: '#4b2b29', coverFrom: '#603835', coverTo: '#2d1917', accent: '#d9c29c', text: '#f8f1e6' },
+    mystery: { spine: '#43384d', coverFrom: '#544661', coverTo: '#261f2c', accent: '#d3c2cf', text: '#f5f0f6' },
+    ink: { spine: '#cfc8b8', coverFrom: '#e5dfd1', coverTo: '#b8b09f', accent: '#365850', text: '#241e18' },
+};
+
+function applyTheme(theme) {
+    document.body.classList.toggle('light-theme', theme === 'light');
+    syncAmbianceButton();
+}
+
+function syncAmbianceButton() {
+    const btn = $('shelf-ambiance-btn');
+    if (!btn) return;
+    const isDay = document.body.classList.contains('bamboo-daylight') || document.body.classList.contains('light-theme');
+    btn.textContent = isDay ? '月夜竹轩' : '昼轩晴岚';
+    btn.title = isDay ? '切换为夜雨竹轩（清雅暗色）' : '切换为昼轩晴岚（惊鸿同款水榭晨光）';
+}
+
+function initAmbiance() {
+    const saved = localStorage.getItem('vcp_novel_bamboo_ambiance');
+    if (saved === 'daylight') document.body.classList.add('bamboo-daylight');
+    else if (saved === 'night') document.body.classList.remove('bamboo-daylight');
+    syncAmbianceButton();
+}
+
+function openModal(id) {
+    const el = $(id);
+    if (!el) return;
+    el.hidden = false;
+    const firstInput = el.querySelector('input, select, textarea, button:not([data-close-modal])');
+    firstInput?.focus();
+}
+
+function closeAllModals() {
+    document.querySelectorAll('.modal-backdrop').forEach(m => { m.hidden = true; });
+}
+
+// ==================== 视图一：惊鸿竹轩 3D 藏书阁 ====================
+
+function formatCompactWords(count) {
+    const n = Number(count) || 0;
+    if (n >= 10000) return `${(n / 10000).toFixed(1).replace(/\.0$/, '')}万字`;
+    return `${n}字`;
+}
+function calcBookThickness(wordCount) {
+    const w = Number(wordCount) || 0;
+    const thick = Math.max(24, Math.min(34, 24 + Math.round(Math.log10(w + 10) * 1.8)));
+    return { thick, half: Math.round(thick / 2) };
+}
+
+function calcBookHeight(book, idx) {
+    const seed = String(book.title || '').length * 5 + (Number(book.chapterCount) || 0) + idx * 3;
+    const offsets = [0, 8, -4, 12, 4];
+    return 202 + offsets[seed % offsets.length];
+}
+
+function resolveBookPalette(book) {
+    if (book.coverTheme && GUOFENG_PALETTES[book.coverTheme]) {
+        return GUOFENG_PALETTES[book.coverTheme];
+    }
+    return book.palette || GUOFENG_PALETTES.xianxia;
+}
+
+function createTableOrnament(rowIdx) {
+    const wrap = document.createElement('div');
+    wrap.className = 'shelf-ornament';
+    wrap.setAttribute('aria-hidden', 'true');
+    if (rowIdx % 2 === 0) {
+        // 还原惊鸿竹轩原画桌案静物：青瓷花瓶白梅 + 天青釉茶盏 + 两卷平放蓝青线装书
+        wrap.innerHTML = `
+            <svg viewBox="0 0 112 84" fill="none">
+                <!-- 平放古籍两函 -->
+                <rect x="8" y="64" width="54" height="10" rx="1.5" fill="#2c4454" stroke="#b9c6cc" stroke-width="0.8"/>
+                <rect x="11" y="66" width="16" height="5" rx="0.5" fill="#f1ead8"/>
+                <rect x="6" y="73" width="58" height="9" rx="1.5" fill="#3b5a52" stroke="#d3bd8e" stroke-width="0.8"/>
+                <line x1="20" y1="64" x2="20" y2="82" stroke="#e8dfc8" stroke-width="1" stroke-dasharray="2 2"/>
+                <!-- 天青釉小茶壶与茶盏 -->
+                <ellipse cx="48" cy="59" rx="8" ry="5" fill="#89aba0" stroke="#c8dcd4" stroke-width="0.8"/>
+                <path d="M55 57 Q60 55 58 60" stroke="#89aba0" stroke-width="1.5" fill="none"/>
+                <rect x="44" y="52" width="8" height="2.5" rx="1" fill="#9fc0b5"/>
+                <ellipse cx="32" cy="61" rx="5.5" ry="3.2" fill="#99bbb0" stroke="#d5e5df" stroke-width="0.7"/>
+                <!-- 青瓷花瓶与素白花枝 -->
+                <path d="M84 44 C78 52 75 68 80 80 H94 C99 68 96 52 90 44 L91 29 H83 Z" fill="#7c9f95" stroke="#c9ded7" stroke-width="0.9"/>
+                <path d="M87 29 Q79 14 71 8 M87 29 Q94 12 103 7 M87 22 Q91 15 95 16" stroke="#5c493b" stroke-width="1.2" stroke-linecap="round"/>
+                <circle cx="71" cy="8" r="2.8" fill="#faf6ee"/><circle cx="77" cy="14" r="2.3" fill="#f4efe2"/>
+                <circle cx="102" cy="8" r="2.6" fill="#faf6ee"/><circle cx="95" cy="15" r="2.2" fill="#f6f1e4"/>
+                <circle cx="84" cy="12" r="2.4" fill="#faf6ee"/>
+            </svg>`;
+    } else {
+        wrap.innerHTML = `
+            <svg viewBox="0 0 112 84" fill="none">
+                <!-- 平放三函线装旧卷与铜镇尺、青瓷香炉 -->
+                <rect x="38" y="64" width="60" height="9" rx="1.5" fill="#43384d" stroke="#d3c2cf" stroke-width="0.8"/>
+                <rect x="34" y="73" width="66" height="9" rx="1.5" fill="#2d4a44" stroke="#d3bd8e" stroke-width="0.8"/>
+                <rect x="44" y="59" width="46" height="4" rx="1" fill="#8b6b43"/>
+                <path d="M12 66 C12 58 28 58 28 66 L26 80 H14 Z" fill="#6f9086" stroke="#c3d7d0" stroke-width="0.8"/>
+                <ellipse cx="20" cy="60" rx="6" ry="2.2" fill="#95b7ac"/>
+                <path d="M20 55 Q17 45 21 38 Q24 31 19 23" stroke="rgba(225,235,230,0.45)" stroke-width="1.2" stroke-linecap="round"/>
+            </svg>`;
+    }
+    return wrap;
+}
+
+function renderBookshelf() {
+    const grid = $('bookshelf-grid');
+    const empty = $('shelf-empty');
+    const q = state.shelfQuery.trim().toLowerCase();
+
+    const filtered = state.books.filter(b => {
+        if (state.shelfGenre !== 'all' && !String(b.genre || '').includes(state.shelfGenre)) return false;
+        if (!q) return true;
+        return [b.title, b.genre, b.author, b.summary].some(s => String(s || '').toLowerCase().includes(q));
+    });
+
+    grid.innerHTML = '';
+    if (filtered.length === 0) {
+        empty.hidden = false;
+        return;
+    }
+    empty.hidden = true;
+
+    const perRow = Math.max(3, Math.floor(((grid.clientWidth || 920) - 130) / 96));
+    const tierNums = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+    for (let rowIdx = 0, i = 0; i < filtered.length; i += perRow, rowIdx++) {
+        const chunk = filtered.slice(i, i + perRow);
+        const row = document.createElement('div');
+        row.className = 'shelf-row';
+
+        const booksWrap = document.createElement('div');
+        booksWrap.className = 'shelf-books';
+
+        chunk.forEach((book, idx) => {
+            const pal = resolveBookPalette(book);
+            const { thick, half } = calcBookThickness(book.wordCount);
+            const bookHeight = calcBookHeight(book, i + idx);
+            const slot = document.createElement('div');
+            slot.className = 'book-slot';
+
+            const scene = document.createElement('div');
+            scene.className = 'book-3d-scene';
+            scene.tabIndex = 0;
+            scene.setAttribute('role', 'button');
+            scene.setAttribute('aria-label', `打开小说《${book.title}》`);
+            scene.style.setProperty('--book-from', pal.coverFrom || '#385b54');
+            scene.style.setProperty('--book-to', pal.coverTo || '#1c312d');
+            scene.style.setProperty('--book-spine', pal.spine || '#2d4a44');
+            scene.style.setProperty('--book-accent', pal.accent || '#d3bd8e');
+            scene.style.setProperty('--book-text', pal.text || '#f5efe2');
+            scene.style.setProperty('--book-thick', `${thick}px`);
+            scene.style.setProperty('--book-half', `${half}px`);
+            scene.style.setProperty('--book-h', `${bookHeight}px`);
+
+            scene.innerHTML = `
+                <div class="book-3d">
+                    <div class="book-cover-back"></div>
+                    <div class="book-pages-top"></div>
+                    <div class="book-pages-bottom"></div>
+                    <div class="book-pages-right"></div>
+                    <div class="book-spine-left">
+                        <span class="spine-stitch"></span>
+                        <div class="spine-slip">
+                            <span class="spine-title">${escapeHtml(book.title)}</span>
+                        </div>
+                        <span class="spine-meta">${escapeHtml(book.genre || '典籍')}</span>
+                    </div>
+                    <div class="book-cover-front">
+                        <div class="book-cover-frame"></div>
+                        <div class="cover-slip">${escapeHtml(book.title)}</div>
+                        <span class="book-genre-seal">${escapeHtml(book.genre)}</span>
+                        <div class="book-cover-footer">
+                            <span>${escapeHtml(book.author || '作者')}</span>
+                            <span>${book.chapterCount} 章 · ${book.wordCount} 字</span>
+                        </div>
+                    </div>
+                </div>
+            `;
+
+            const handleOpen = () => openBookWithFlip(book);
+            scene.addEventListener('click', handleOpen);
+            scene.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpen();
+                }
+            });
+
+            const plaque = document.createElement('div');
+            plaque.className = 'book-plaque';
+            plaque.innerHTML = `
+                <div class="book-plaque-title" title="${escapeHtml(book.title)}">《${escapeHtml(book.title)}》</div>
+                <div class="book-plaque-meta">${book.chapterCount}章 · ${formatCompactWords(book.wordCount)}</div>
+            `;
+
+            slot.append(scene, plaque);
+            booksWrap.appendChild(slot);
+        });
+
+        booksWrap.appendChild(createTableOrnament(rowIdx));
+
+        const plankWrap = document.createElement('div');
+        plankWrap.className = 'shelf-plank-wrap';
+        const tierLabel = tierNums[rowIdx] ? `第${tierNums[rowIdx]}阁` : `第${rowIdx + 1}阁`;
+        plankWrap.innerHTML = `
+            <div class="shelf-bracket-left"></div>
+            <div class="shelf-bracket-right"></div>
+            <div class="shelf-plank-top"></div>
+            <div class="shelf-plank"><span class="shelf-tier-tag">${tierLabel}</span></div>
+        `;
+        row.append(booksWrap, plankWrap);
+        grid.appendChild(row);
+    }
+}
+
+async function loadBooks() {
+    state.books = await call(api.novelListBooks());
+    if (!state.currentBookId) renderBookshelf();
+}
+
+async function openBookWithFlip(book) {
+    const overlay = $('book-open-overlay');
+    const pal = book.palette || {};
+    overlay.style.setProperty('--open-from', pal.coverFrom || '#1f4d4a');
+    overlay.style.setProperty('--open-to', pal.coverTo || '#0f282a');
+    $('opening-book-title').textContent = `《${book.title}》`;
+    $('opening-book-genre').textContent = `${book.genre} · 正在翻开典籍仓库`;
+
+    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    if (!reduceMotion) {
+        overlay.hidden = false;
+        await new Promise(resolve => setTimeout(resolve, 360));
+    }
+    try {
+        await enterBookWorkspace(book.id);
+    } finally {
+        overlay.hidden = true;
+    }
+}
+
+// ==================== 视图二：书本仓库工作区 ====================
+
+function showBookshelfView() {
+    if ((state.fileDirty || state.tlDirty) && !window.confirm('当前还有未保存的修改，确定返回书架吗？')) {
+        return;
+    }
+    if (state.acStreaming && state.acRequestId) {
+        api.novelAgentChatCancel?.(state.acRequestId).catch(() => {});
+    }
+    hideSelectionActionBar();
+    $('agent-chat-popover').hidden = true;
+    state.currentBookId = null;
+    state.workspace = null;
+    state.fileDirty = false;
+    state.tlDirty = false;
+    $('view-workspace').hidden = true;
+    $('view-bookshelf').hidden = false;
+    $('back-shelf-btn').hidden = true;
+    $('workspace-nav').hidden = true;
+    $('header-title').textContent = '藏书阁 · 小说书库';
+    $('header-subtitle').textContent = 'D:\\小说 · 卷帙浩繁，藏于青阁';
+    loadBooks();
+}
+
+async function enterBookWorkspace(bookId, { keepTab = false, keepFile = false } = {}) {
+    const ws = await call(api.novelGetWorkspace(bookId));
+    state.currentBookId = bookId;
+    state.workspace = ws;
+    if (!keepTab || !state.timeline) {
+        state.timeline = structuredClone(ws.timeline);
+        state.tlDirty = false;
+    }
+
+    $('view-bookshelf').hidden = true;
+    $('view-workspace').hidden = false;
+    $('back-shelf-btn').hidden = false;
+    $('workspace-nav').hidden = false;
+    $('header-title').textContent = `《${ws.book.title}》`;
+    $('header-subtitle').textContent = `${ws.book.genre} · ${ws.book.chapterCount} 章 · ${ws.book.wordCount} 字`;
+    $('ws-book-title').textContent = `《${ws.book.title}》`;
+    $('ws-book-meta').textContent = `${ws.book.status || '连载创作中'} · ${ws.book.characterCount} 角色 · ${ws.book.timelineNodeCount} 节点`;
+
+    updatePendingBadge(ws.editLogs);
+    renderOutlineTree();
+    renderEditLogs();
+    if (!keepTab) switchSubview('files');
+
+    if (!keepFile || !state.activeFilePath) {
+        await openWorkspaceFile('README_看板.md');
+    } else {
+        await openWorkspaceFile(state.activeFilePath, { skipDirtyPrompt: true });
+    }
+}
+
+function updatePendingBadge(logs) {
+    const pending = (logs || []).filter(l => l.status === 'pending').length;
+    const badge = $('pending-log-badge');
+    badge.textContent = String(pending);
+    badge.hidden = pending === 0;
+}
+
+function switchSubview(subview) {
+    state.activeSubview = subview;
+    document.querySelectorAll('#workspace-nav .nav-pill').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.subview === subview);
+    });
+    $('subview-files').hidden = subview !== 'files';
+    $('subview-timeline').hidden = subview !== 'timeline';
+    $('subview-editlogs').hidden = subview !== 'editlogs';
+
+    if (subview === 'timeline') {
+        renderTimelineView();
+    } else if (subview === 'editlogs') {
+        renderEditLogs();
+    }
+}
+
+function renderOutlineTree() {
+    const container = $('repo-outline-tree');
+    const ws = state.workspace;
+    if (!ws) return;
+    const q = state.outlineQuery.trim().toLowerCase();
+
+    const groups = [
+        { title: '概览与看板', items: ws.outline.rootFiles.filter(f => f.group === 'overview') },
+        { title: '世界观与总纲', items: ws.outline.rootFiles.filter(f => f.group === 'world') },
+        {
+            title: '人物与得失档案',
+            items: [
+                ...ws.outline.rootFiles.filter(f => f.group === 'characters'),
+                ...ws.outline.characters.map(c => ({ relPath: c.relPath, label: `角色：${c.title}`, exists: true })),
+            ],
+        },
+        { title: '器物、伏笔与情报', items: ws.outline.rootFiles.filter(f => f.group === 'lore') },
+        {
+            title: '考据、废案与摘要',
+            items: [
+                ...ws.outline.rootFiles.filter(f => f.group === 'notes'),
+                ...ws.outline.references.map(r => ({ relPath: r.relPath, label: `考据：${r.title}`, exists: true })),
+            ],
+        },
+        {
+            title: `正文章节（${ws.outline.chapters.length}）`,
+            items: ws.outline.chapters.map(c => ({ relPath: c.relPath, label: c.title, exists: true })),
+        },
+        {
+            title: '修改记录与历史快照',
+            items: [
+                ...ws.outline.rootFiles.filter(f => f.group === 'logs'),
+                ...ws.outline.snapshots.map(s => ({ relPath: s.relPath, label: `快照：${s.title}`, exists: true })),
+            ],
+        },
+    ];
+
+    container.innerHTML = '';
+    for (const grp of groups) {
+        const matched = grp.items.filter(item => !q || String(item.label).toLowerCase().includes(q) || String(item.relPath).toLowerCase().includes(q));
+        if (matched.length === 0) continue;
+
+        const titleEl = document.createElement('div');
+        titleEl.className = 'outline-group-title';
+        titleEl.textContent = grp.title;
+        container.appendChild(titleEl);
+
+        for (const item of matched) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = `outline-item${state.activeFilePath === item.relPath ? ' active' : ''}${item.exists ? '' : ' missing'}`;
+            btn.dataset.relPath = item.relPath;
+            btn.innerHTML = `<span class="outline-item-name" title="${escapeHtml(item.relPath)}">${escapeHtml(item.label)}</span>`;
+            btn.addEventListener('click', () => {
+                if (item.relPath === '03_时间线数据.json') {
+                    switchSubview('timeline');
+                    return;
+                }
+                openWorkspaceFile(item.relPath);
+            });
+            container.appendChild(btn);
+        }
+    }
+}
+
+async function openWorkspaceFile(relPath, { skipDirtyPrompt = false } = {}) {
+    if (!skipDirtyPrompt && state.fileDirty && !window.confirm('当前文件尚未保存，切换将丢失未保存内容，确定切换？')) {
+        return;
+    }
+    try {
+        const data = await call(api.novelReadFile(state.currentBookId, relPath));
+        state.activeFilePath = data.relPath;
+        state.savedContent = data.content;
+        state.currentContent = data.content;
+        state.fileDirty = false;
+        state.fileReadonly = Boolean(data.readonly);
+
+        $('current-file-path').textContent = data.relPath;
+        $('markdown-source').value = data.content;
+        $('markdown-source').readOnly = state.fileReadonly;
+        $('file-readonly-badge').hidden = !state.fileReadonly;
+        $('file-dirty-badge').hidden = true;
+        $('save-file-btn').disabled = true;
+        $('edit-remark-input').value = '';
+
+        const hint = $('file-context-hint');
+        if (data.relPath.startsWith('角色档案/')) {
+            hint.textContent = '角色档案提示：可切到「双栏」或「源码编辑」，直接维护该角色的持有物品来源、失去物品去向、技能功法与消耗品余额。';
+            hint.hidden = false;
+        } else if (data.relPath === '11_用户修改记录.md') {
+            hint.textContent = '同步提示：也可以直接切换到顶部「修改记录」视图一键复制待整理摘要给惊鸿。';
+            hint.hidden = false;
+        } else {
+            hint.hidden = true;
+        }
+
+        renderEditorPreview();
+        renderOutlineTree();
+        hideSelectionActionBar();
+    } catch (error) {
+        toast(`读取失败：${error.message}`, 'error');
+    }
+}
+
+function setEditorMode(mode) {
+    state.editorMode = mode;
+    const body = $('editor-body');
+    body.className = `editor-body mode-${mode}`;
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.editorMode === mode);
+    });
+    if (mode !== 'edit') renderEditorPreview();
+}
+
+function renderEditorPreview() {
+    const preview = $('markdown-preview');
+    if (state.activeFilePath && /\.json$/i.test(state.activeFilePath)) {
+        preview.innerHTML = `<pre>${escapeHtml(state.currentContent)}</pre>`;
+    } else {
+        preview.innerHTML = renderMarkdownSafe(state.currentContent);
+    }
+}
+
+async function saveCurrentFile() {
+    if (!state.currentBookId || !state.activeFilePath || state.fileReadonly) return;
+    const summary = $('edit-remark-input').value.trim() || `更新 ${state.activeFilePath}`;
+    const createSnapshot = $('create-snapshot-cb').checked;
+    try {
+        const res = await call(api.novelSaveFile(state.currentBookId, state.activeFilePath, state.currentContent, {
+            summary,
+            createSnapshot,
+        }));
+        state.savedContent = res.content;
+        state.currentContent = res.content;
+        state.fileDirty = false;
+        $('markdown-source').value = res.content;
+        $('file-dirty-badge').hidden = true;
+        $('save-file-btn').disabled = true;
+        $('edit-remark-input').value = '';
+        renderEditorPreview();
+        toast(res.snapshotPath ? `已保存，生成快照 ${res.snapshotPath} 并记入修改记录` : '已保存，并写入文末备注与修改记录');
+        await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+    } catch (error) {
+        toast(`保存失败：${error.message}`, 'error');
+    }
+}
+
+// ==================== 子视图 B：思维导图分支时间线 ====================
+
+function computeTimelineLayout(timeline) {
+    const branches = timeline?.branches || [];
+    const nodes = timeline?.nodes || [];
+    const branchLane = new Map();
+    branches.forEach((b, idx) => branchLane.set(b.id, idx));
+
+    const nodeById = new Map(nodes.map(n => [n.id, n]));
+    const depthCache = new Map();
+    const visiting = new Set();
+
+    function getDepth(node) {
+        if (!node) return 0;
+        if (depthCache.has(node.id)) return depthCache.get(node.id);
+        if (visiting.has(node.id)) return 0;
+        visiting.add(node.id);
+        let d = 0;
+        if (node.parentId && nodeById.has(node.parentId)) {
+            d = getDepth(nodeById.get(node.parentId)) + 1;
+        }
+        visiting.delete(node.id);
+        depthCache.set(node.id, d);
+        return d;
+    }
+
+    const occupied = new Set();
+    const positions = new Map();
+    const colNextInMain = new Map();
+
+    // 若同父多子节点位于同一分支，依次偏移行号防止重叠
+    const sorted = [...nodes].sort((a, b) => getDepth(a) - getDepth(b));
+    for (const node of sorted) {
+        const col = getDepth(node);
+        let lane = branchLane.has(node.branchId) ? branchLane.get(node.branchId) : 0;
+        if (lane === 0 && !node.parentId && col === 0 && colNextInMain.has(0)) {
+            lane = colNextInMain.get(0);
+        }
+        while (occupied.has(`${col}:${lane}`)) {
+            lane += 1;
+        }
+        occupied.add(`${col}:${lane}`);
+        colNextInMain.set(col, lane + 1);
+
+        positions.set(node.id, {
+            x: 70 + col * 288,
+            y: 72 + lane * 168,
+            width: 228,
+            height: 126,
+        });
+    }
+    return positions;
+}
+
+function renderTimelineView() {
+    const tl = state.timeline;
+    if (!tl) return;
+
+    // 刷新下拉选项
+    const branchSel = $('tl-branch-filter');
+    const prevBranch = state.tlBranchFilter;
+    branchSel.innerHTML = '<option value="all">全部分支</option>' +
+        tl.branches.map(b => `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`).join('');
+    branchSel.value = tl.branches.some(b => b.id === prevBranch) ? prevBranch : 'all';
+
+    const charSet = new Set();
+    tl.nodes.forEach(n => (n.characters || []).forEach(c => charSet.add(c)));
+    const charSel = $('tl-char-filter');
+    const prevChar = state.tlCharFilter;
+    charSel.innerHTML = '<option value="all">全部角色（高亮联动）</option>' +
+        Array.from(charSet).map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
+    charSel.value = charSet.has(prevChar) ? prevChar : 'all';
+
+    // 图例
+    $('tl-legend').innerHTML = tl.branches.map(b =>
+        `<span class="tl-legend-item"><i class="tl-legend-dot" style="background:${escapeHtml(b.color)}"></i>${escapeHtml(b.name)}</span>`
+    ).join('');
+
+    const branchColor = new Map(tl.branches.map(b => [b.id, b.color || '#d8b473']));
+    const positions = computeTimelineLayout(tl);
+    state.tlNodePositions = positions;
+
+    const nodesEl = $('tl-nodes');
+    const edgesEl = $('tl-edges');
+    nodesEl.innerHTML = '';
+    edgesEl.innerHTML = '';
+
+    let maxX = 900;
+    let maxY = 520;
+    positions.forEach(p => {
+        maxX = Math.max(maxX, p.x + 360);
+        maxY = Math.max(maxY, p.y + 240);
+    });
+    edgesEl.setAttribute('width', String(maxX));
+    edgesEl.setAttribute('height', String(maxY));
+
+    const visibleNodes = tl.nodes.filter(n => {
+        if (state.tlBranchFilter !== 'all' && n.branchId !== state.tlBranchFilter) return false;
+        if (state.tlMajorOnly && !n.isMajor) return false;
+        return true;
+    });
+    const visibleIds = new Set(visibleNodes.map(n => n.id));
+
+    // 画线
+    for (const node of visibleNodes) {
+        const to = positions.get(node.id);
+        if (!to) continue;
+        const color = branchColor.get(node.branchId) || '#d8b473';
+
+        if (node.parentId && visibleIds.has(node.parentId)) {
+            const from = positions.get(node.parentId);
+            if (from) {
+                const x1 = from.x + from.width;
+                const y1 = from.y + 52;
+                const x2 = to.x;
+                const y2 = to.y + 52;
+                const mx = (x1 + x2) / 2;
+                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                path.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+                path.setAttribute('fill', 'none');
+                path.setAttribute('stroke', color);
+                path.setAttribute('stroke-width', node.isMajor ? '2.8' : '2');
+                path.setAttribute('stroke-opacity', '0.82');
+                edgesEl.appendChild(path);
+            }
+        }
+
+        if (node.mergeToId && visibleIds.has(node.mergeToId)) {
+            const target = positions.get(node.mergeToId);
+            if (target) {
+                const x1 = to.x + to.width;
+                const y1 = to.y + 52;
+                const x2 = target.x;
+                const y2 = target.y + 52;
+                const mx = (x1 + x2) / 2;
+                const mergePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+                mergePath.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
+                mergePath.setAttribute('fill', 'none');
+                mergePath.setAttribute('stroke', color);
+                mergePath.setAttribute('stroke-width', '2');
+                mergePath.setAttribute('stroke-dasharray', '6 4');
+                mergePath.setAttribute('stroke-opacity', '0.75');
+                edgesEl.appendChild(mergePath);
+            }
+        }
+    }
+
+    // 画节点
+    for (const node of visibleNodes) {
+        const pos = positions.get(node.id);
+        if (!pos) continue;
+        const color = branchColor.get(node.branchId) || '#d8b473';
+        const card = document.createElement('div');
+        const charMatch = state.tlCharFilter === 'all' || (node.characters || []).includes(state.tlCharFilter);
+        card.className = `tl-node${node.isMajor ? ' major' : ''}${state.tlSelectedId === node.id ? ' selected' : ''}${charMatch ? '' : ' dimmed'}`;
+        card.style.left = `${pos.x}px`;
+        card.style.top = `${pos.y}px`;
+        card.style.setProperty('--node-color', color);
+        card.dataset.nodeId = node.id;
+
+        const charTags = (node.characters || []).slice(0, 3).map(c => `<span class="tl-char-chip">${escapeHtml(c)}</span>`).join('');
+        card.innerHTML = `
+            <div class="tl-node-top">
+                <span>${escapeHtml(node.timeLabel || '时间待定')}</span>
+                ${node.isMajor ? '<span class="tl-node-star">★ 重大</span>' : ''}
+            </div>
+            <div class="tl-node-title">${escapeHtml(node.title)}</div>
+            <div class="tl-node-tags">${charTags || '<span class="tl-char-chip">未标人物</span>'}</div>
+            <div class="tl-node-quick">
+                <button class="tl-mini-btn" type="button" data-tl-action="extend">+ 顺延</button>
+                <button class="tl-mini-btn" type="button" data-tl-action="fork">⑂ 分支</button>
+            </div>
+        `;
+
+        card.addEventListener('click', e => {
+            const actionBtn = e.target.closest('[data-tl-action]');
+            if (actionBtn) {
+                e.stopPropagation();
+                if (actionBtn.dataset.tlAction === 'extend') addChildTimelineNode(node.id, node.branchId);
+                else if (actionBtn.dataset.tlAction === 'fork') forkTimelineNode(node.id);
+                return;
+            }
+            openTimelineDrawer(node.id);
+        });
+
+        nodesEl.appendChild(card);
+    }
+
+    applyTimelineTransform();
+    $('tl-save-btn').disabled = !state.tlDirty;
+    $('tl-dirty-dot').hidden = !state.tlDirty;
+}
+
+function applyTimelineTransform() {
+    $('tl-stage').style.transform = `translate(${state.tlPanX}px, ${state.tlPanY}px) scale(${state.tlScale})`;
+    $('tl-zoom-label').textContent = `${Math.round(state.tlScale * 100)}%`;
+}
+
+function openTimelineDrawer(nodeId) {
+    const tl = state.timeline;
+    const node = tl?.nodes.find(n => n.id === nodeId);
+    if (!node) return;
+    state.tlSelectedId = nodeId;
+
+    $('tln-branch').innerHTML = tl.branches.map(b =>
+        `<option value="${escapeHtml(b.id)}">${escapeHtml(b.name)}</option>`
+    ).join('');
+
+    const otherNodes = tl.nodes.filter(n => n.id !== nodeId);
+    const nodeOpts = '<option value="">（无 / 独立起点）</option>' +
+        otherNodes.map(n => `<option value="${escapeHtml(n.id)}">[${escapeHtml(n.timeLabel)}] ${escapeHtml(n.title)}</option>`).join('');
+    $('tln-parent').innerHTML = nodeOpts;
+    $('tln-merge').innerHTML = '<option value="">（无合流）</option>' +
+        otherNodes.map(n => `<option value="${escapeHtml(n.id)}">[${escapeHtml(n.timeLabel)}] ${escapeHtml(n.title)}</option>`).join('');
+
+    $('tln-title').value = node.title || '';
+    $('tln-time').value = node.timeLabel || '';
+    $('tln-location').value = node.location || '';
+    $('tln-branch').value = node.branchId || tl.branches[0]?.id || 'main';
+    $('tln-chapter').value = node.chapterRef || '';
+    $('tln-parent').value = node.parentId || '';
+    $('tln-merge').value = node.mergeToId || '';
+    $('tln-major').checked = Boolean(node.isMajor);
+    $('tln-chars').value = (node.characters || []).join(', ');
+    $('tln-cause').value = node.cause || '';
+    $('tln-desc').value = node.description || '';
+    $('tln-outcome').value = node.outcome || '';
+
+    $('tl-drawer').hidden = false;
+    renderTimelineView();
+}
+
+function addChildTimelineNode(parentId, branchId) {
+    const tl = state.timeline;
+    if (!tl) return;
+    const newId = `n-${Date.now()}`;
+    const newNode = {
+        id: newId,
+        title: '新时间事件',
+        timeLabel: '待定时间',
+        location: '',
+        branchId: branchId || tl.branches[0]?.id || 'main',
+        parentId: parentId || null,
+        mergeToId: null,
+        isMajor: false,
+        characters: [],
+        cause: '',
+        description: '',
+        outcome: '',
+        chapterRef: '',
+    };
+    tl.nodes.push(newNode);
+    state.tlDirty = true;
+    openTimelineDrawer(newId);
+    toast('已顺延新节点，请在右侧填写详情并点击“更新节点”和“保存时间线”');
+}
+
+function forkTimelineNode(parentId) {
+    const tl = state.timeline;
+    if (!tl) return;
+    let sideBranch = tl.branches.find(b => b.id !== 'main');
+    if (!sideBranch) {
+        sideBranch = { id: `branch-${Date.now()}`, name: '新支线推演', type: 'whatif', color: '#c9a4ff' };
+        tl.branches.push(sideBranch);
+    }
+    const parent = tl.nodes.find(n => n.id === parentId);
+    const branchId = parent?.branchId === sideBranch.id && tl.branches.length > 2
+        ? tl.branches[2].id
+        : sideBranch.id;
+    addChildTimelineNode(parentId, branchId);
+}
+
+async function saveTimelineToDisk() {
+    if (!state.currentBookId || !state.timeline) return;
+    try {
+        const res = await call(api.novelSaveTimeline(state.currentBookId, state.timeline, '在思维导图画布更新事件节点与分支'));
+        state.timeline = structuredClone(res.timeline);
+        state.tlDirty = false;
+        renderTimelineView();
+        toast('时间线导图已保存，并已同步生成文本表格与修改记录');
+        await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+    } catch (error) {
+        toast(`保存时间线失败：${error.message}`, 'error');
+    }
+}
+
+// ==================== 子视图 C：修改记录协同 ====================
+
+function renderEditLogs() {
+    const listEl = $('editlogs-list');
+    const logs = state.workspace?.editLogs || [];
+    listEl.innerHTML = '';
+    if (logs.length === 0) {
+        listEl.innerHTML = '<div class="empty-state"><p>暂无手动修改记录。当你在编辑器或时间线导图里保存修改后，变更记录会出现在这里。</p></div>';
+        return;
+    }
+
+    logs.forEach(item => {
+        const card = document.createElement('div');
+        card.className = 'log-card';
+        card.innerHTML = `
+            <div>
+                <div>
+                    <span class="log-status-pill ${item.status}">${escapeHtml(item.statusLabel)}</span>
+                    <strong>${escapeHtml(item.action)}</strong> · <code>${escapeHtml(item.filePath)}</code>
+                    <span class="muted">（${escapeHtml(item.time)}）</span>
+                </div>
+                <div style="margin-top:6px;">摘要：${escapeHtml(item.summary)}${item.details ? ` · ${escapeHtml(item.details)}` : ''}</div>
+            </div>
+            <div>
+                <button class="btn mini" type="button" data-toggle-log="${escapeHtml(item.id)}">${item.status === 'pending' ? '标为已整理' : '重标待整理'}</button>
+            </div>
+        `;
+        card.querySelector('[data-toggle-log]').addEventListener('click', async () => {
+            try {
+                const updated = await call(api.novelMarkEditLogs(state.currentBookId, [item.id], item.status === 'pending', '手动核销'));
+                state.workspace.editLogs = updated;
+                updatePendingBadge(updated);
+                renderEditLogs();
+            } catch (err) {
+                toast(err.message, 'error');
+            }
+        });
+        listEl.appendChild(card);
+    });
+}
+
+async function copyAgentSyncPrompt() {
+    const ws = state.workspace;
+    if (!ws) return;
+    const pending = (ws.editLogs || []).filter(l => l.status === 'pending');
+    const lines = [
+        `惊鸿，请帮我整理小说《${ws.book.title}》我在书库插件里新做的修改记录，并检查同步关联设定、人物得失与时间线：`,
+        `书库目录：D:\\小说\\${ws.book.id}`,
+        pending.length ? `待整理记录（共 ${pending.length} 条）：` : '当前暂无待整理条目，请直接读取最新 11_用户修改记录.md 核对：',
+        ...pending.map(p => `- [${p.time}] ${p.action} | ${p.filePath} | ${p.summary}`),
+    ];
+    try {
+        await navigator.clipboard.writeText(lines.join('\n'));
+        toast('已复制给惊鸿的整理提示词，切回聊天窗直接粘贴即可！');
+    } catch (_err) {
+        toast('剪贴板写入受限，请直接告诉惊鸿「整理《' + ws.book.title + '》的 11_用户修改记录.md」');
+    }
+}
+
+// ==================== 划词浮动条与 Agent 对话改稿小窗 ====================
+
+function hideSelectionActionBar() {
+    const bar = $('selection-action-bar');
+    if (bar) bar.hidden = true;
+}
+
+function getPreviewSelectionContext() {
+    const preview = $('markdown-preview');
+    const sel = window.getSelection?.();
+    if (!preview || !sel || sel.rangeCount === 0 || sel.isCollapsed) return null;
+    const range = sel.getRangeAt(0);
+    if (!preview.contains(range.commonAncestorContainer)) return null;
+    const text = sel.toString();
+    if (text.trim().length < 2) return null;
+    const rect = range.getBoundingClientRect();
+    return { text, startOffset: -1, endOffset: -1, source: 'preview', rect };
+}
+
+function getSourceSelectionContext(fallbackClientPos) {
+    const ta = $('markdown-source');
+    if (!ta) return null;
+    const start = Number(ta.selectionStart) || 0;
+    const end = Number(ta.selectionEnd) || 0;
+    if (end <= start) return null;
+    const text = ta.value.slice(start, end);
+    if (text.trim().length < 2) return null;
+    const taRect = ta.getBoundingClientRect();
+    const x = fallbackClientPos?.x ?? (taRect.left + taRect.width * 0.5);
+    const y = fallbackClientPos?.y ?? (taRect.top + 48);
+    return {
+        text,
+        startOffset: start,
+        endOffset: end,
+        source: 'textarea',
+        rect: { left: x - 40, right: x + 40, top: y - 12, bottom: y + 12, width: 80, height: 24 },
+    };
+}
+
+function showSelectionActionBar(ctx) {
+    const bar = $('selection-action-bar');
+    if (!bar || !ctx) return;
+    state.pendingSelection = ctx;
+    $('sel-char-count').textContent = `${ctx.text.trim().length} 字`;
+    bar.hidden = false;
+
+    const barRect = bar.getBoundingClientRect();
+    const bw = barRect.width || 300;
+    const bh = barRect.height || 36;
+    let left = (ctx.rect.left + ctx.rect.right) / 2 - bw / 2;
+    let top = ctx.rect.top - bh - 10;
+    if (top < 56) top = ctx.rect.bottom + 10;
+    left = Math.max(12, Math.min(window.innerWidth - bw - 12, left));
+    top = Math.max(54, Math.min(window.innerHeight - bh - 14, top));
+    bar.style.left = `${Math.round(left)}px`;
+    bar.style.top = `${Math.round(top)}px`;
+}
+
+function locateTextRangeInSource(content, selectedText, hintStart = -1, hintEnd = -1) {
+    const src = String(content || '');
+    const target = String(selectedText || '');
+    if (!target) return null;
+    if (hintStart >= 0 && hintEnd > hintStart && src.slice(hintStart, hintEnd) === target) {
+        return { start: hintStart, end: hintEnd, exact: true };
+    }
+    const first = src.indexOf(target);
+    if (first !== -1) {
+        const second = src.indexOf(target, first + target.length);
+        if (second === -1) return { start: first, end: first + target.length, exact: true };
+        return { start: first, end: first + target.length, ambiguous: true };
+    }
+    // 当用户在阅读模式划选时，Markdown 原文可能含 **、_、` 或换行差异：做模糊锚点回查
+    const trimmedLines = target.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+    if (trimmedLines.length === 1) {
+        const idx = src.indexOf(trimmedLines[0]);
+        if (idx !== -1 && src.indexOf(trimmedLines[0], idx + 1) === -1) {
+            return { start: idx, end: idx + trimmedLines[0].length, exact: true };
+        }
+    } else if (trimmedLines.length > 1) {
+        const sIdx = src.indexOf(trimmedLines[0]);
+        const lastLine = trimmedLines[trimmedLines.length - 1];
+        const eIdx = sIdx !== -1 ? src.indexOf(lastLine, sIdx + trimmedLines[0].length) : -1;
+        if (sIdx !== -1 && eIdx !== -1 && (eIdx - sIdx) < target.length * 2.5 + 120) {
+            return { start: sIdx, end: eIdx + lastLine.length, exact: false };
+        }
+    }
+    return null;
+}
+
+async function ensureAgentsAndModelsLoaded() {
+    if (state.acLoaded) return;
+    const [agents, models] = await Promise.all([
+        call(api.novelListAgents()).catch(() => []),
+        call(api.novelListModels()).catch(() => [{ id: 'VCPModelAuto', name: 'VCPModelAuto（智能语义路由）' }]),
+    ]);
+    state.acAgents = Array.isArray(agents) && agents.length
+        ? agents
+        : [{ id: 'vcptoolbox:惊鸿', name: '惊鸿', avatarUrl: null, model: 'VCPModelAuto' }];
+    state.acModels = Array.isArray(models) && models.length
+        ? models
+        : [{ id: 'VCPModelAuto', name: 'VCPModelAuto（智能语义路由）' }];
+    state.acLoaded = true;
+
+    const agentSel = $('ac-agent-select');
+    agentSel.innerHTML = state.acAgents
+        .map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.name)}</option>`)
+        .join('');
+    if (!state.acAgentId || !state.acAgents.some(a => a.id === state.acAgentId)) {
+        state.acAgentId = state.acAgents[0].id;
+    }
+    agentSel.value = state.acAgentId;
+
+    const modelSel = $('ac-model-select');
+    modelSel.innerHTML = state.acModels
+        .map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.name)}</option>`)
+        .join('');
+    if (!state.acModel) {
+        const activeAgent = state.acAgents.find(a => a.id === state.acAgentId);
+        state.acModel = activeAgent?.model || state.acModels[0]?.id || 'VCPModelAuto';
+    }
+    if (!state.acModels.some(m => m.id === state.acModel)) {
+        modelSel.insertAdjacentHTML('afterbegin', `<option value="${escapeHtml(state.acModel)}">${escapeHtml(state.acModel)}</option>`);
+    }
+    modelSel.value = state.acModel;
+    updateAgentAvatarDisplay();
+}
+
+function updateAgentAvatarDisplay() {
+    const agent = state.acAgents.find(a => a.id === state.acAgentId) || state.acAgents[0];
+    const img = $('ac-agent-avatar');
+    const fallback = $('ac-agent-fallback');
+    if (!agent || !img || !fallback) return;
+    fallback.textContent = (agent.name || '惊').slice(0, 1);
+    if (agent.avatarUrl) {
+        img.onerror = () => {
+            img.hidden = true;
+            fallback.hidden = false;
+        };
+        img.onload = () => {
+            img.hidden = false;
+            fallback.hidden = true;
+        };
+        img.src = agent.avatarUrl;
+    } else {
+        img.hidden = true;
+        fallback.hidden = false;
+    }
+}
+
+function bindContextFromSelection(sel) {
+    if (!sel) return false;
+    const loc = locateTextRangeInSource(state.currentContent, sel.text, sel.startOffset, sel.endOffset);
+    const startOffset = loc ? loc.start : sel.startOffset;
+    const endOffset = loc ? loc.end : sel.endOffset;
+    state.acContext = {
+        bookId: state.currentBookId,
+        relPath: state.activeFilePath,
+        selectedText: sel.text,
+        startOffset,
+        endOffset,
+        source: sel.source,
+        readonly: state.fileReadonly,
+    };
+    const meta = $('ac-quote-meta');
+    const quote = $('ac-quote-text');
+    const warn = $('ac-readonly-warn');
+    if (meta) {
+        const rangeTxt = startOffset >= 0 ? `第 ${startOffset}–${endOffset} 字` : '阅读选区';
+        meta.textContent = `${state.activeFilePath || '当前文件'} · ${rangeTxt}（${sel.text.trim().length} 字）`;
+    }
+    if (quote) quote.textContent = sel.text;
+    if (warn) warn.hidden = !state.fileReadonly;
+    return true;
+}
+
+async function openAgentChatPopover(selectionCtx, quickPrompt = '') {
+    if (!selectionCtx || !state.activeFilePath) return;
+    bindContextFromSelection(selectionCtx);
+    hideSelectionActionBar();
+    await ensureAgentsAndModelsLoaded();
+
+    const pop = $('agent-chat-popover');
+    pop.hidden = false;
+    renderAgentChatMessages();
+
+    if (quickPrompt) {
+        $('ac-input').value = '';
+        sendAgentChatMessage(quickPrompt);
+    } else {
+        $('ac-input').focus();
+    }
+}
+
+function extractRevisionAndBody(rawContent) {
+    const text = String(rawContent || '');
+    const openIdx = text.indexOf('<revise>');
+    if (openIdx === -1) return { displayMd: text, reviseText: null };
+
+    const closeIdx = text.indexOf('</revise>', openIdx + 8);
+    const before = text.slice(0, openIdx).trim();
+    const reviseText = (closeIdx === -1 ? text.slice(openIdx + 8) : text.slice(openIdx + 8, closeIdx)).trim();
+    const after = closeIdx === -1 ? '' : text.slice(closeIdx + 9).trim();
+    const displayMd = [before, after].filter(Boolean).join('\n\n');
+    return { displayMd, reviseText };
+}
+
+function renderAgentChatMessages() {
+    const list = $('ac-messages');
+    if (!list) return;
+    if (!state.acMessages.length) {
+        const agent = state.acAgents.find(a => a.id === state.acAgentId);
+        list.innerHTML = `<div class="ac-empty-tip">已为「${escapeHtml(agent?.name || '惊鸿')}」锁定选中文本。<br>可以直接提修改要求，或点下方快捷指令；给出的改写稿可一键预览并直接替换回正文。</div>`;
+        return;
+    }
+
+    list.innerHTML = '';
+    state.acMessages.forEach(msg => {
+        const item = document.createElement('div');
+        item.className = `ac-msg ${msg.role}`;
+
+        if (msg.role === 'user') {
+            item.innerHTML = `<div class="ac-bubble">${escapeHtml(msg.content)}</div>`;
+        } else {
+            const bubble = document.createElement('div');
+            bubble.className = 'ac-bubble';
+            if (msg.reasoning) {
+                bubble.innerHTML += `<details class="ac-think"><summary>思考过程（点击展开）</summary><div class="ac-think-body">${escapeHtml(msg.reasoning)}</div></details>`;
+            }
+            const { displayMd, reviseText } = extractRevisionAndBody(msg.content);
+            if (displayMd) {
+                const bodyDiv = document.createElement('div');
+                bodyDiv.innerHTML = renderMarkdownSafe(displayMd);
+                bubble.appendChild(bodyDiv);
+            } else if (!reviseText && !msg.error) {
+                const waitSpan = document.createElement('span');
+                waitSpan.className = 'muted';
+                waitSpan.textContent = state.acStreaming ? '正在构思推敲…' : '（无内容）';
+                bubble.appendChild(waitSpan);
+            }
+            if (msg.error) {
+                const errDiv = document.createElement('div');
+                errDiv.style.color = 'var(--nv-danger)';
+                errDiv.textContent = msg.error;
+                bubble.appendChild(errDiv);
+            }
+
+            let reviseTextarea = null;
+            if (reviseText !== null) {
+                const box = document.createElement('div');
+                box.className = 'ac-revise-box';
+                box.innerHTML = `<div class="ac-revise-tag">✨ 可应用改写稿（支持先微调再替换）</div>`;
+                reviseTextarea = document.createElement('textarea');
+                reviseTextarea.className = 'ac-revise-editor';
+                reviseTextarea.value = reviseText;
+                box.appendChild(reviseTextarea);
+                bubble.appendChild(box);
+            }
+            item.appendChild(bubble);
+
+            if (!msg.streaming && (msg.content || reviseText)) {
+                const actions = document.createElement('div');
+                actions.className = 'ac-msg-actions';
+
+                const getCandidateText = () => (reviseTextarea ? reviseTextarea.value : msg.content).trim();
+
+                const fillBtn = document.createElement('button');
+                fillBtn.type = 'button';
+                fillBtn.className = 'ac-act-btn primary';
+                fillBtn.textContent = '填入编辑器对比';
+                fillBtn.disabled = state.fileReadonly;
+                fillBtn.addEventListener('click', () => applyRevisionToFile(getCandidateText(), { autoSave: false }));
+
+                const saveBtn = document.createElement('button');
+                saveBtn.type = 'button';
+                saveBtn.className = 'ac-act-btn';
+                saveBtn.textContent = '替换并落盘';
+                saveBtn.disabled = state.fileReadonly;
+                saveBtn.addEventListener('click', () => applyRevisionToFile(getCandidateText(), { autoSave: true }));
+
+                const appendBtn = document.createElement('button');
+                appendBtn.type = 'button';
+                appendBtn.className = 'ac-act-btn';
+                appendBtn.textContent = '追加到文末';
+                appendBtn.disabled = state.fileReadonly;
+                appendBtn.addEventListener('click', () => appendSuggestionToFile(getCandidateText()));
+
+                const copyBtn = document.createElement('button');
+                copyBtn.type = 'button';
+                copyBtn.className = 'ac-act-btn';
+                copyBtn.textContent = '复制';
+                copyBtn.addEventListener('click', async () => {
+                    try {
+                        await navigator.clipboard.writeText(getCandidateText());
+                        toast('已复制改写文本');
+                    } catch {
+                        toast('复制失败，请手动选中复制', 'error');
+                    }
+                });
+
+                actions.append(fillBtn, saveBtn, appendBtn, copyBtn);
+                item.appendChild(actions);
+            }
+        }
+        list.appendChild(item);
+    });
+    list.scrollTop = list.scrollHeight;
+}
+
+async function applyRevisionToFile(newText, { autoSave = false } = {}) {
+    if (state.fileReadonly) return toast('当前为历史只读快照，无法直接回写', 'error');
+    if (!newText) return toast('改写文本为空', 'error');
+    const ctx = state.acContext;
+    if (!ctx || ctx.relPath !== state.activeFilePath) {
+        return toast('当前打开的文件已切换，请先切回原文件或重新“更新选区”', 'error');
+    }
+
+    const loc = locateTextRangeInSource(state.currentContent, ctx.selectedText, ctx.startOffset, ctx.endOffset);
+    if (!loc) {
+        toast('未能在当前文本中唯一定位原选段，请切换到「双栏」在右侧源码精确选中并点击“更新选区”', 'error');
+        return;
+    }
+    if (loc.ambiguous) {
+        toast('原文存在多处相同片段，已定位到首处；建议切到「双栏」精细选区对比后保存', 'error');
+    }
+
+    const before = state.currentContent.slice(0, loc.start);
+    const after = state.currentContent.slice(loc.end);
+    const updated = `${before}${newText}${after}`;
+
+    state.currentContent = updated;
+    state.fileDirty = state.currentContent !== state.savedContent;
+    const ta = $('markdown-source');
+    ta.value = updated;
+    $('file-dirty-badge').hidden = !state.fileDirty;
+    $('save-file-btn').disabled = !state.fileDirty || state.fileReadonly;
+
+    // 同步绑定位置为替换后的新段，支持多轮接力再修改
+    state.acContext = {
+        ...ctx,
+        selectedText: newText,
+        startOffset: loc.start,
+        endOffset: loc.start + newText.length,
+        source: 'textarea',
+    };
+    const meta = $('ac-quote-meta');
+    const quote = $('ac-quote-text');
+    if (meta) meta.textContent = `${state.activeFilePath} · 第 ${loc.start}–${loc.start + newText.length} 字（已替换，${newText.trim().length} 字）`;
+    if (quote) quote.textContent = newText;
+
+    const agentName = state.acAgents.find(a => a.id === state.acAgentId)?.name || '惊鸿';
+    const remarkEl = $('edit-remark-input');
+    if (remarkEl && !remarkEl.value.trim()) {
+        remarkEl.value = `与${agentName}划词协作修订：${state.activeFilePath}`;
+    }
+
+    if (!autoSave && state.editorMode === 'preview') {
+        setEditorMode('split');
+    } else {
+        renderEditorPreview();
+    }
+
+    requestAnimationFrame(() => {
+        if (state.editorMode !== 'preview') {
+            ta.focus();
+            ta.setSelectionRange(loc.start, loc.start + newText.length);
+        }
+    });
+
+    if (autoSave) {
+        await saveCurrentFile();
+    } else {
+        toast('已将修改稿填入编辑框对比（满意后点击底部“保存并记录修改”）');
+    }
+}
+
+function appendSuggestionToFile(text) {
+    if (state.fileReadonly) return toast('历史快照不可修改', 'error');
+    if (!text) return;
+    const sep = state.currentContent.endsWith('\n') ? '\n' : '\n\n';
+    const updated = `${state.currentContent}${sep}${text}`;
+    state.currentContent = updated;
+    state.fileDirty = true;
+    $('markdown-source').value = updated;
+    $('file-dirty-badge').hidden = false;
+    $('save-file-btn').disabled = false;
+    const agentName = state.acAgents.find(a => a.id === state.acAgentId)?.name || '惊鸿';
+    if (!$('edit-remark-input').value.trim()) {
+        $('edit-remark-input').value = `采纳${agentName}补充建议：${state.activeFilePath}`;
+    }
+    if (state.editorMode === 'preview') setEditorMode('split');
+    else renderEditorPreview();
+    toast('已追加到当前文档末尾，确认后点击保存即可');
+}
+
+function updateSendButtonState(streaming) {
+    state.acStreaming = streaming;
+    const btn = $('ac-send-btn');
+    if (!btn) return;
+    btn.textContent = streaming ? '停止' : '发送';
+    btn.classList.toggle('danger', streaming);
+}
+
+async function sendAgentChatMessage(overridePrompt = '') {
+    if (state.acStreaming) {
+        if (state.acRequestId) api.novelAgentChatCancel?.(state.acRequestId).catch(() => {});
+        return;
+    }
+    const input = $('ac-input');
+    const prompt = String(overridePrompt || input.value).trim();
+    if (!prompt) return;
+    if (!overridePrompt) input.value = '';
+
+    const ctx = state.acContext;
+    if (!ctx) return toast('请先选中书籍中的一段文字', 'error');
+
+    const userMsg = { id: `u_${Date.now()}`, role: 'user', content: prompt };
+    const assistantMsg = { id: `a_${Date.now() + 1}`, role: 'assistant', content: '', reasoning: '', streaming: true, error: '' };
+    state.acMessages.push(userMsg, assistantMsg);
+
+    const reqId = `nv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    state.acRequestId = reqId;
+    updateSendButtonState(true);
+    renderAgentChatMessages();
+
+    if (state.acStreamUnsub) {
+        state.acStreamUnsub();
+        state.acStreamUnsub = null;
+    }
+    if (api.onNovelAgentChatStream) {
+        state.acStreamUnsub = api.onNovelAgentChatStream(evt => {
+            if (!evt || evt.requestId !== reqId) return;
+            if (evt.type === 'reasoning') {
+                assistantMsg.reasoning += String(evt.delta || '');
+                renderAgentChatMessages();
+            } else if (evt.type === 'chunk') {
+                assistantMsg.content += String(evt.delta || '');
+                renderAgentChatMessages();
+            }
+        });
+    }
+
+    const src = String(state.currentContent || '');
+    const sOff = ctx.startOffset >= 0 ? ctx.startOffset : Math.max(0, src.indexOf(ctx.selectedText));
+    const eOff = ctx.endOffset > sOff ? ctx.endOffset : (sOff + ctx.selectedText.length);
+    const contextBefore = sOff > 0 ? src.slice(Math.max(0, sOff - 800), sOff) : '';
+    const contextAfter = eOff >= 0 ? src.slice(eOff, eOff + 800) : '';
+
+    const historyForApi = state.acMessages
+        .slice(0, -1)
+        .filter(m => !m.error && m.content)
+        .map(m => ({ role: m.role, content: m.content }));
+
+    try {
+        const res = await api.novelAgentChat({
+            requestId: reqId,
+            agentId: state.acAgentId,
+            agentName: state.acAgents.find(a => a.id === state.acAgentId)?.name,
+            model: state.acModel,
+            bookMeta: state.workspace?.book,
+            relPath: ctx.relPath,
+            selectedText: ctx.selectedText,
+            contextBefore,
+            contextAfter,
+            readonly: ctx.readonly,
+            messages: historyForApi,
+        });
+        if (!res?.success) {
+            assistantMsg.error = res?.aborted ? '已中止本次生成。' : `请求失败：${res?.error || '未知错误'}`;
+        } else if (!assistantMsg.content && res.data?.content) {
+            assistantMsg.content = res.data.content;
+        }
+    } catch (err) {
+        assistantMsg.error = `请求失败：${err?.message || err}`;
+    } finally {
+        assistantMsg.streaming = false;
+        state.acRequestId = null;
+        if (state.acStreamUnsub) {
+            state.acStreamUnsub();
+            state.acStreamUnsub = null;
+        }
+        updateSendButtonState(false);
+        renderAgentChatMessages();
+    }
+}
+
+// ==================== 事件绑定与初始化 ====================
+
+function bindEvents() {
+    $('minimize-btn')?.addEventListener('click', () => api?.minimizeWindow?.());
+    $('maximize-btn')?.addEventListener('click', () => api?.maximizeWindow?.());
+    $('close-btn')?.addEventListener('click', () => api?.closeWindow?.());
+    $('shelf-ambiance-btn')?.addEventListener('click', () => {
+        const nextDay = !document.body.classList.contains('bamboo-daylight');
+        document.body.classList.toggle('bamboo-daylight', nextDay);
+        if (!nextDay && document.body.classList.contains('light-theme')) {
+            document.body.classList.remove('light-theme');
+        }
+        localStorage.setItem('vcp_novel_bamboo_ambiance', nextDay ? 'daylight' : 'night');
+        syncAmbianceButton();
+    });
+    $('refresh-btn').addEventListener('click', () => {
+        if (state.currentBookId) enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+        else loadBooks();
+    });
+    $('back-shelf-btn').addEventListener('click', showBookshelfView);
+
+    $('shelf-search').addEventListener('input', e => {
+        state.shelfQuery = e.target.value;
+        renderBookshelf();
+    });
+
+    $('genre-filters').addEventListener('click', e => {
+        const chip = e.target.closest('.filter-chip');
+        if (!chip) return;
+        state.shelfGenre = chip.dataset.genre;
+        document.querySelectorAll('#genre-filters .filter-chip').forEach(c => c.classList.toggle('active', c === chip));
+        renderBookshelf();
+    });
+
+    $('open-new-book-btn').addEventListener('click', () => openModal('modal-new-book'));
+    $('empty-new-book-btn').addEventListener('click', () => openModal('modal-new-book'));
+
+    const createSample = async () => {
+        try {
+            const book = await call(api.novelCreateBook({
+                title: '沧海问剑',
+                genre: '仙侠玄幻',
+                author: '作者',
+                summary: '青崖小道士拾得半截青冥残剑，于雪夜云州步入层层信息差与因果棋局之中。',
+                coverTheme: 'xianxia',
+                withSampleData: true,
+            }));
+            toast(`已创建示范藏书《${book.title}》`);
+            await loadBooks();
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    };
+    $('create-sample-book-btn').addEventListener('click', createSample);
+    $('empty-sample-btn').addEventListener('click', createSample);
+
+    $('form-new-book').addEventListener('submit', async e => {
+        e.preventDefault();
+        try {
+            const book = await call(api.novelCreateBook({
+                title: $('nb-title').value.trim(),
+                genre: $('nb-genre').value,
+                coverTheme: $('nb-theme').value,
+                author: $('nb-author').value.trim() || '作者',
+                summary: $('nb-summary').value.trim(),
+                withSampleData: false,
+            }));
+            closeAllModals();
+            e.target.reset();
+            toast(`已创建《${book.title}》标准仓库`);
+            await loadBooks();
+            await enterBookWorkspace(book.id);
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+
+    // 仓库导航与编辑器
+    $('workspace-nav').addEventListener('click', e => {
+        const pill = e.target.closest('.nav-pill');
+        if (pill) switchSubview(pill.dataset.subview);
+    });
+
+    $('outline-search').addEventListener('input', e => {
+        state.outlineQuery = e.target.value;
+        renderOutlineTree();
+    });
+
+    document.querySelectorAll('.mode-btn').forEach(btn => {
+        btn.addEventListener('click', () => setEditorMode(btn.dataset.editorMode));
+    });
+
+    $('markdown-source').addEventListener('input', e => {
+        state.currentContent = e.target.value;
+        state.fileDirty = state.currentContent !== state.savedContent;
+        $('file-dirty-badge').hidden = !state.fileDirty;
+        $('save-file-btn').disabled = !state.fileDirty || state.fileReadonly;
+        if (state.editorMode === 'split') renderEditorPreview();
+        hideSelectionActionBar();
+    });
+
+    // 阅读区 & 源码区划词捕捉
+    $('markdown-preview').addEventListener('mouseup', () => {
+        requestAnimationFrame(() => {
+            const ctx = getPreviewSelectionContext();
+            if (ctx) showSelectionActionBar(ctx);
+            else hideSelectionActionBar();
+        });
+    });
+
+    const handleSourceSelect = e => {
+        const pos = e && typeof e.clientX === 'number' ? { x: e.clientX, y: e.clientY } : null;
+        requestAnimationFrame(() => {
+            const ctx = getSourceSelectionContext(pos);
+            if (ctx) showSelectionActionBar(ctx);
+            else hideSelectionActionBar();
+        });
+    };
+    $('markdown-source').addEventListener('mouseup', handleSourceSelect);
+    $('markdown-source').addEventListener('keyup', handleSourceSelect);
+
+    document.addEventListener('mousedown', e => {
+        if (!e.target.closest('#selection-action-bar, #markdown-preview, #markdown-source')) {
+            hideSelectionActionBar();
+        }
+    });
+
+    $('sel-open-chat-btn').addEventListener('click', () => openAgentChatPopover(state.pendingSelection));
+    document.querySelectorAll('#selection-action-bar [data-quick-ask]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const kind = btn.dataset.quickAsk;
+            const prompts = {
+                polish: '请保持原文剧情、伏笔和人称，帮我润色这段文字的文笔与画面呼吸感，给出可直接替换的 <revise> 版本。',
+                expand: '请结合前后文语境扩写这一段的动作神态或环境渲染，保留原有信息并增强代入感，给出 <revise> 替换稿。',
+                continuity: '请检查这一段在时间线、道具得失和人物设定逻辑上是否有矛盾或吃书隐患；如有请给修改建议与 <revise> 修订稿。',
+            };
+            openAgentChatPopover(state.pendingSelection, prompts[kind] || '');
+        });
+    });
+
+    // Agent 改稿悬浮小窗事件与拖拽
+    $('ac-agent-select').addEventListener('change', e => {
+        state.acAgentId = e.target.value;
+        const found = state.acAgents.find(a => a.id === state.acAgentId);
+        if (found?.model) {
+            state.acModel = found.model;
+            if (!state.acModels.some(m => m.id === state.acModel)) {
+                $('ac-model-select').insertAdjacentHTML('afterbegin', `<option value="${escapeHtml(state.acModel)}">${escapeHtml(state.acModel)}</option>`);
+            }
+            $('ac-model-select').value = state.acModel;
+        }
+        updateAgentAvatarDisplay();
+        if (!state.acMessages.length) renderAgentChatMessages();
+    });
+    $('ac-model-select').addEventListener('change', e => {
+        state.acModel = e.target.value;
+    });
+    $('ac-dock-btn').addEventListener('click', () => {
+        const pop = $('agent-chat-popover');
+        state.acDocked = !state.acDocked;
+        pop.classList.toggle('docked', state.acDocked);
+        if (state.acDocked) {
+            pop.style.left = '';
+            pop.style.top = '';
+            pop.style.right = '';
+            pop.style.bottom = '';
+        }
+        $('ac-dock-btn').title = state.acDocked ? '切换回自由悬浮窗口' : '停靠至右侧并排分栏';
+    });
+    $('ac-clear-btn').addEventListener('click', () => {
+        if (state.acStreaming && state.acRequestId) api.novelAgentChatCancel?.(state.acRequestId).catch(() => {});
+        state.acMessages = [];
+        renderAgentChatMessages();
+    });
+    $('ac-close-btn').addEventListener('click', () => {
+        if (state.acStreaming && state.acRequestId) api.novelAgentChatCancel?.(state.acRequestId).catch(() => {});
+        $('agent-chat-popover').hidden = true;
+    });
+    $('ac-toggle-quote-btn').addEventListener('click', () => {
+        const card = $('agent-chat-popover').querySelector('.ac-quote-card');
+        if (!card) return;
+        const collapsed = card.classList.toggle('collapsed');
+        $('ac-toggle-quote-btn').textContent = collapsed ? '展开' : '收起';
+    });
+    $('ac-rebind-sel-btn').addEventListener('click', () => {
+        const latest = getSourceSelectionContext() || getPreviewSelectionContext() || state.pendingSelection;
+        if (!latest) return toast('请先在文章里选出一段新文字后再点更新', 'error');
+        bindContextFromSelection(latest);
+        toast('已将选中片段更新为最新选区');
+    });
+    document.querySelectorAll('#agent-chat-popover [data-ac-prompt]').forEach(btn => {
+        btn.addEventListener('click', () => sendAgentChatMessage(btn.dataset.acPrompt));
+    });
+    $('ac-send-btn').addEventListener('click', () => sendAgentChatMessage());
+    $('ac-input').addEventListener('keydown', e => {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendAgentChatMessage();
+        }
+    });
+
+    // 自由悬浮时拖拽移动小窗位置
+    const popEl = $('agent-chat-popover');
+    const dragHandle = $('ac-drag-handle');
+    let popDragging = false;
+    let popOffX = 0;
+    let popOffY = 0;
+    dragHandle.addEventListener('mousedown', e => {
+        if (state.acDocked || e.target.closest('select, button')) return;
+        popDragging = true;
+        const rect = popEl.getBoundingClientRect();
+        popOffX = e.clientX - rect.left;
+        popOffY = e.clientY - rect.top;
+        popEl.style.right = 'auto';
+        popEl.style.bottom = 'auto';
+        popEl.style.left = `${rect.left}px`;
+        popEl.style.top = `${rect.top}px`;
+    });
+    window.addEventListener('mousemove', e => {
+        if (!popDragging) return;
+        const maxLeft = Math.max(8, window.innerWidth - popEl.offsetWidth - 8);
+        const maxTop = Math.max(52, window.innerHeight - popEl.offsetHeight - 8);
+        popEl.style.left = `${Math.max(8, Math.min(maxLeft, e.clientX - popOffX))}px`;
+        popEl.style.top = `${Math.max(52, Math.min(maxTop, e.clientY - popOffY))}px`;
+    });
+    window.addEventListener('mouseup', () => { popDragging = false; });
+
+    $('save-file-btn').addEventListener('click', saveCurrentFile);
+
+    $('quick-new-char-btn').addEventListener('click', () => openModal('modal-new-char'));
+    $('quick-new-chap-btn').addEventListener('click', () => openModal('modal-new-chap'));
+    $('edit-book-meta-btn').addEventListener('click', () => {
+        const b = state.workspace?.book;
+        if (!b) return;
+        $('em-genre').value = b.genre || '';
+        $('em-status').value = b.status || '';
+        $('em-theme').value = b.coverTheme || 'xianxia';
+        $('em-summary').value = b.summary || '';
+        openModal('modal-edit-meta');
+    });
+
+    $('form-new-char').addEventListener('submit', async e => {
+        e.preventDefault();
+        try {
+            const res = await call(api.novelCreateCharacter(state.currentBookId, {
+                name: $('nc-name').value.trim(),
+                role: $('nc-role').value.trim(),
+                faction: $('nc-faction').value.trim(),
+                summary: $('nc-summary').value.trim(),
+            }));
+            closeAllModals();
+            e.target.reset();
+            toast('已创建角色档案（含物品功法得失账本）');
+            await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+            await openWorkspaceFile(res.relPath);
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+
+    $('form-new-chap').addEventListener('submit', async e => {
+        e.preventDefault();
+        const noVal = parseInt($('nch-no').value, 10);
+        try {
+            const res = await call(api.novelCreateChapter(state.currentBookId, {
+                title: $('nch-title').value.trim(),
+                chapterNo: Number.isFinite(noVal) && noVal > 0 ? noVal : undefined,
+            }));
+            closeAllModals();
+            e.target.reset();
+            toast(`已创建章节 ${res.relPath}`);
+            await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+            await openWorkspaceFile(res.relPath);
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+
+    $('form-edit-meta').addEventListener('submit', async e => {
+        e.preventDefault();
+        try {
+            await call(api.novelUpdateBookMeta(state.currentBookId, {
+                genre: $('em-genre').value.trim(),
+                status: $('em-status').value.trim(),
+                coverTheme: $('em-theme').value,
+                summary: $('em-summary').value.trim(),
+            }));
+            closeAllModals();
+            toast('封面与典籍元信息已更新');
+            await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+
+    // 时间线工具栏与拖拽缩放
+    $('tl-branch-filter').addEventListener('change', e => {
+        state.tlBranchFilter = e.target.value;
+        renderTimelineView();
+    });
+    $('tl-char-filter').addEventListener('change', e => {
+        state.tlCharFilter = e.target.value;
+        renderTimelineView();
+    });
+    $('tl-major-only').addEventListener('change', e => {
+        state.tlMajorOnly = e.target.checked;
+        renderTimelineView();
+    });
+    $('tl-add-root-btn').addEventListener('click', () => addChildTimelineNode(null, state.timeline?.branches?.[0]?.id));
+    $('tl-add-branch-btn').addEventListener('click', () => openModal('modal-new-branch'));
+    $('tl-save-btn').addEventListener('click', saveTimelineToDisk);
+    $('tl-drawer-close').addEventListener('click', () => { $('tl-drawer').hidden = true; state.tlSelectedId = null; renderTimelineView(); });
+
+    $('tl-zoom-in').addEventListener('click', () => { state.tlScale = Math.min(1.8, +(state.tlScale + 0.12).toFixed(2)); applyTimelineTransform(); });
+    $('tl-zoom-out').addEventListener('click', () => { state.tlScale = Math.max(0.4, +(state.tlScale - 0.12).toFixed(2)); applyTimelineTransform(); });
+    $('tl-fit-btn').addEventListener('click', () => { state.tlScale = 1; state.tlPanX = 48; state.tlPanY = 64; applyTimelineTransform(); });
+
+    const viewport = $('tl-viewport');
+    let panning = false;
+    let startX = 0;
+    let startY = 0;
+    viewport.addEventListener('mousedown', e => {
+        if (e.target.closest('.tl-node, .tl-legend')) return;
+        panning = true;
+        startX = e.clientX - state.tlPanX;
+        startY = e.clientY - state.tlPanY;
+        viewport.classList.add('panning');
+    });
+    window.addEventListener('mousemove', e => {
+        if (!panning) return;
+        state.tlPanX = e.clientX - startX;
+        state.tlPanY = e.clientY - startY;
+        applyTimelineTransform();
+    });
+    window.addEventListener('mouseup', () => {
+        if (!panning) return;
+        panning = false;
+        viewport.classList.remove('panning');
+    });
+    viewport.addEventListener('wheel', e => {
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.08 : -0.08;
+        state.tlScale = Math.max(0.4, Math.min(1.8, +(state.tlScale + delta).toFixed(2)));
+        applyTimelineTransform();
+    }, { passive: false });
+
+    $('tl-node-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const node = state.timeline?.nodes.find(n => n.id === state.tlSelectedId);
+        if (!node) return;
+        node.title = $('tln-title').value.trim() || '未命名事件';
+        node.timeLabel = $('tln-time').value.trim() || '时间待定';
+        node.location = $('tln-location').value.trim();
+        node.branchId = $('tln-branch').value;
+        node.chapterRef = $('tln-chapter').value.trim();
+        node.parentId = $('tln-parent').value || null;
+        node.mergeToId = $('tln-merge').value || null;
+        node.isMajor = $('tln-major').checked;
+        node.characters = $('tln-chars').value.split(/[,，、]/).map(s => s.trim()).filter(Boolean);
+        node.cause = $('tln-cause').value.trim();
+        node.description = $('tln-desc').value.trim();
+        node.outcome = $('tln-outcome').value.trim();
+        state.tlDirty = true;
+        renderTimelineView();
+        toast('已更新画布节点（记得点击右上角“保存时间线”落盘）');
+    });
+
+    $('tln-extend-btn').addEventListener('click', () => {
+        if (state.tlSelectedId) addChildTimelineNode(state.tlSelectedId, $('tln-branch').value);
+    });
+    $('tln-fork-btn').addEventListener('click', () => {
+        if (state.tlSelectedId) forkTimelineNode(state.tlSelectedId);
+    });
+
+    $('form-new-branch').addEventListener('submit', e => {
+        e.preventDefault();
+        if (!state.timeline) return;
+        const name = $('nbr-name').value.trim();
+        if (!name) return;
+        const id = `branch-${Date.now()}`;
+        state.timeline.branches.push({
+            id,
+            name,
+            type: $('nbr-type').value,
+            color: $('nbr-color').value || '#6cd4ff',
+        });
+        state.tlDirty = true;
+        closeAllModals();
+        e.target.reset();
+        renderTimelineView();
+        toast(`已新增分支「${name}」`);
+    });
+
+    // 修改记录面板
+    $('copy-prompt-for-agent-btn').addEventListener('click', copyAgentSyncPrompt);
+    $('mark-all-synced-btn').addEventListener('click', async () => {
+        const pendingIds = (state.workspace?.editLogs || []).filter(l => l.status === 'pending').map(l => l.id);
+        if (!pendingIds.length) return toast('当前没有待整理的记录');
+        try {
+            const updated = await call(api.novelMarkEditLogs(state.currentBookId, pendingIds, true, '批量确认已同步'));
+            state.workspace.editLogs = updated;
+            updatePendingBadge(updated);
+            renderEditLogs();
+            toast('已全部标为已整理');
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+
+    // 全局弹窗关闭 & Escape
+    document.querySelectorAll('[data-close-modal]').forEach(btn => {
+        btn.addEventListener('click', closeAllModals);
+    });
+    document.querySelectorAll('.modal-backdrop').forEach(bg => {
+        bg.addEventListener('click', e => { if (e.target === bg) closeAllModals(); });
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape') closeAllModals();
+    });
+
+    // 窗口重新可见/获焦时无冲突轻量刷新（方便同步惊鸿刚刚的写入）
+    let lastRefresh = 0;
+    const silentRefresh = () => {
+        if (Date.now() - lastRefresh < 1800) return;
+        if (state.fileDirty || state.tlDirty) return;
+        lastRefresh = Date.now();
+        if (state.currentBookId) enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true }).catch(() => {});
+        else loadBooks().catch(() => {});
+    };
+    window.addEventListener('focus', silentRefresh);
+    document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'visible') silentRefresh();
+    });
+}
+
+document.addEventListener('DOMContentLoaded', async () => {
+    if (!api?.novelListBooks) {
+        document.body.innerHTML = '<p style="padding:24px">当前窗口未挂载小说书库 API，请从 VChat 托盘或侧栏应用打开。</p>';
+        return;
+    }
+    try {
+        const settings = await api.loadSettings?.();
+        if (settings?.currentThemeMode) applyTheme(settings.currentThemeMode);
+        api.onThemeUpdated?.(applyTheme);
+    } catch (_e) { /* ignore */ }
+    initAmbiance();
+
+    bindEvents();
+    try {
+        await loadBooks();
+    } catch (err) {
+        toast(`加载书库失败：${err.message}`, 'error');
+    }
+    api.windowReady?.('novel');
+});
