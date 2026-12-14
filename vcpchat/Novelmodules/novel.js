@@ -4,10 +4,40 @@
 
 const api = window.utilityAPI || window.electronAPI;
 
+const STORAGE_KEYS = {
+    ambiance: 'vcp_novel_bamboo_ambiance',
+    shelfViewMode: 'vcp_novel_shelf_view_mode',
+    sidebarCollapsed: 'vcp_novel_sidebar_collapsed',
+    collapsedGroups: 'vcp_novel_collapsed_groups',
+    collapsedVolumes: 'vcp_novel_collapsed_volumes',
+};
+
+function loadStoredSet(key, fallbackArr = []) {
+    try {
+        const raw = localStorage.getItem(key);
+        if (raw === null) return new Set(fallbackArr);
+        const parsed = JSON.parse(raw);
+        return new Set(Array.isArray(parsed) ? parsed : fallbackArr);
+    } catch {
+        return new Set(fallbackArr);
+    }
+}
+
+function saveStoredSet(key, setObj) {
+    try {
+        localStorage.setItem(key, JSON.stringify(Array.from(setObj)));
+    } catch { /* ignore */ }
+}
+
 const state = {
     books: [],
     shelfQuery: '',
     shelfGenre: 'all',
+    shelfViewMode: localStorage.getItem(STORAGE_KEYS.shelfViewMode) === 'desk' ? 'desk' : 'cabinet',
+    nbCoverDataUrl: null,
+    emCoverMode: 'keep', // keep | upload | reset
+    emCoverDataUrl: null,
+    openingBook: false,
     currentBookId: null,
     workspace: null,
     activeSubview: 'files', // files | timeline | editlogs
@@ -17,12 +47,19 @@ const state = {
     fileDirty: false,
     fileReadonly: false,
     editorMode: 'preview', // preview | split | edit
+    sidebarCollapsed: localStorage.getItem(STORAGE_KEYS.sidebarCollapsed) === '1',
     outlineQuery: '',
+    outlineSearchMode: 'outline', // outline | content
+    contentSearchLoading: false,
+    contentSearchResult: null,
+    collapsedGroups: loadStoredSet(STORAGE_KEYS.collapsedGroups, ['world', 'lore', 'notes', 'logs']),
+    collapsedVolumes: loadStoredSet(STORAGE_KEYS.collapsedVolumes, []),
 
     // 时间线状态
     timeline: null,
     tlDirty: false,
     tlSelectedId: null,
+    tlUndoStack: [],
     tlBranchFilter: 'all',
     tlCharFilter: 'all',
     tlMajorOnly: false,
@@ -192,10 +229,119 @@ function createTableOrnament(rowIdx) {
     return wrap;
 }
 
+function applyShelfViewModeUI() {
+    const cabinet = document.querySelector('.guofeng-cabinet');
+    const isDesk = state.shelfViewMode === 'desk';
+    if (cabinet) cabinet.classList.toggle('mode-bamboo-desk', isDesk);
+    const titleEl = $('cabinet-plaque-title');
+    if (titleEl) titleEl.textContent = isDesk ? '青轩竹简书案' : '竹轩藏书阁';
+    document.querySelectorAll('#shelf-mode-switch [data-shelf-mode]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.shelfMode === state.shelfViewMode);
+    });
+}
+
+function renderCoverPreviewThumb(thumbEl, resetBtn, imageSrc, themeKey) {
+    if (!thumbEl) return;
+    if (imageSrc) {
+        thumbEl.style.backgroundImage = `url("${imageSrc}")`;
+        thumbEl.style.backgroundColor = '';
+        thumbEl.textContent = '';
+        if (resetBtn) resetBtn.hidden = false;
+    } else {
+        const pal = GUOFENG_PALETTES[themeKey] || GUOFENG_PALETTES.xianxia;
+        thumbEl.style.backgroundImage = `linear-gradient(155deg, ${pal.coverFrom}, ${pal.coverTo})`;
+        thumbEl.style.color = pal.text || '#f5efe2';
+        thumbEl.textContent = '默认古风';
+        if (resetBtn) resetBtn.hidden = true;
+    }
+}
+
+function readCoverImageFile(file) {
+    return new Promise((resolve, reject) => {
+        if (!file) return reject(new Error('未选择图片文件'));
+        if (!/^image\/(png|jpeg|jpg|webp)$/i.test(file.type)) {
+            return reject(new Error('仅支持 PNG、JPG 或 WEBP 图片作为封面'));
+        }
+        if (file.size > 8 * 1024 * 1024) {
+            return reject(new Error('封面图片不能超过 8MB'));
+        }
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('读取封面文件失败'));
+        reader.readAsDataURL(file);
+    });
+}
+
+function renderBambooDesk(grid, filtered) {
+    grid.className = 'bamboo-desk-grid';
+    const perMat = Math.max(2, Math.floor(((grid.clientWidth || 900) - 64) / 172));
+    const tilts = [-2.2, 1.4, -0.9, 1.9, -1.6, 0.8];
+    const offsets = [0, 5, -3, 6, 2, -2];
+    const matLabels = ['案头左席', '晴窗中席', '砚边清席', '竹影后席'];
+
+    for (let rowIdx = 0, i = 0; i < filtered.length; i += perMat, rowIdx++) {
+        const chunk = filtered.slice(i, i + perMat);
+        const mat = document.createElement('div');
+        mat.className = 'desk-mat-row';
+
+        chunk.forEach((book, idx) => {
+            const pal = resolveBookPalette(book);
+            const item = document.createElement('div');
+            item.className = 'bamboo-scroll-item';
+            item.tabIndex = 0;
+            item.setAttribute('role', 'button');
+            item.setAttribute('aria-label', `展卷打开小说《${book.title}》`);
+            item.style.setProperty('--book-from', pal.coverFrom || '#385b54');
+            item.style.setProperty('--book-to', pal.coverTo || '#1c312d');
+            item.style.setProperty('--book-accent', pal.accent || '#d3bd8e');
+            item.style.setProperty('--slip-tilt', `${tilts[(i + idx) % tilts.length]}deg`);
+            item.style.setProperty('--slip-offset-y', `${offsets[(i + idx) % offsets.length]}px`);
+
+            const medallionHtml = book.coverImageUrl
+                ? `<div class="bamboo-cover-medallion" style="background-image:url('${escapeHtml(book.coverImageUrl)}')" title="自定义封面画签"></div>`
+                : '';
+
+            item.innerHTML = `
+                <div class="bamboo-roll-bundle">
+                    ${medallionHtml}
+                    <div class="bamboo-cord top"><span class="bamboo-cord-knot"></span></div>
+                    <div class="bamboo-slip-tag">${escapeHtml(book.title)}</div>
+                    <span class="bamboo-genre-seal">${escapeHtml(book.genre || '典籍')}</span>
+                    <div class="bamboo-cord bottom"><span class="bamboo-cord-knot"></span></div>
+                </div>
+                <div class="bamboo-scroll-tail">
+                    <div class="bamboo-tail-info">
+                        <div class="bamboo-tail-stats">${book.chapterCount}章 · ${formatCompactWords(book.wordCount)}</div>
+                        <div class="bamboo-tail-summary">${escapeHtml(book.summary || '暂未填写简介，点击展卷可立即进入编辑。')}</div>
+                        <div class="bamboo-tail-cta">点击展卷入库 →</div>
+                    </div>
+                </div>
+            `;
+
+            const handleOpen = () => openBookWithFlip(book, item);
+            item.addEventListener('click', handleOpen);
+            item.addEventListener('keydown', e => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleOpen();
+                }
+            });
+            mat.appendChild(item);
+        });
+
+        const label = document.createElement('span');
+        label.className = 'desk-mat-label';
+        label.textContent = matLabels[rowIdx] || `书案第${rowIdx + 1}席`;
+        mat.appendChild(label);
+        grid.appendChild(mat);
+    }
+}
+
 function renderBookshelf() {
     const grid = $('bookshelf-grid');
     const empty = $('shelf-empty');
     const q = state.shelfQuery.trim().toLowerCase();
+    applyShelfViewModeUI();
 
     const filtered = state.books.filter(b => {
         if (state.shelfGenre !== 'all' && !String(b.genre || '').includes(state.shelfGenre)) return false;
@@ -210,6 +356,12 @@ function renderBookshelf() {
     }
     empty.hidden = true;
 
+    if (state.shelfViewMode === 'desk') {
+        renderBambooDesk(grid, filtered);
+        return;
+    }
+
+    grid.className = 'bookshelf-grid';
     const perRow = Math.max(3, Math.floor(((grid.clientWidth || 920) - 130) / 96));
     const tierNums = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
     for (let rowIdx = 0, i = 0; i < filtered.length; i += perRow, rowIdx++) {
@@ -241,6 +393,9 @@ function renderBookshelf() {
             scene.style.setProperty('--book-half', `${half}px`);
             scene.style.setProperty('--book-h', `${bookHeight}px`);
 
+            const hasCover = Boolean(book.coverImageUrl);
+            const coverBgStyle = hasCover ? ` style="background-image:url('${escapeHtml(book.coverImageUrl)}')"` : '';
+
             scene.innerHTML = `
                 <div class="book-3d">
                     <div class="book-cover-back"></div>
@@ -254,7 +409,7 @@ function renderBookshelf() {
                         </div>
                         <span class="spine-meta">${escapeHtml(book.genre || '典籍')}</span>
                     </div>
-                    <div class="book-cover-front">
+                    <div class="book-cover-front${hasCover ? ' has-custom-cover' : ''}"${coverBgStyle}>
                         <div class="book-cover-frame"></div>
                         <div class="cover-slip">${escapeHtml(book.title)}</div>
                         <span class="book-genre-seal">${escapeHtml(book.genre)}</span>
@@ -266,7 +421,7 @@ function renderBookshelf() {
                 </div>
             `;
 
-            const handleOpen = () => openBookWithFlip(book);
+            const handleOpen = () => openBookWithFlip(book, scene);
             scene.addEventListener('click', handleOpen);
             scene.addEventListener('keydown', e => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -307,27 +462,145 @@ async function loadBooks() {
     if (!state.currentBookId) renderBookshelf();
 }
 
-async function openBookWithFlip(book) {
+async function openBookWithFlip(book, sourceEl = null) {
+    if (state.openingBook) return;
+    state.openingBook = true;
     const overlay = $('book-open-overlay');
-    const pal = book.palette || {};
-    overlay.style.setProperty('--open-from', pal.coverFrom || '#1f4d4a');
-    overlay.style.setProperty('--open-to', pal.coverTo || '#0f282a');
-    $('opening-book-title').textContent = `《${book.title}》`;
-    $('opening-book-genre').textContent = `${book.genre} · 正在翻开典籍仓库`;
+    const coverEl = overlay.querySelector('.opening-book-cover');
+    const pagesEl = overlay.querySelector('.opening-book-pages');
+    const pal = resolveBookPalette(book);
 
-    const reduceMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-    if (!reduceMotion) {
-        overlay.hidden = false;
-        await new Promise(resolve => setTimeout(resolve, 360));
+    const vw = Math.max(320, window.innerWidth || 1280);
+    const vh = Math.max(320, window.innerHeight || 800);
+    const rect = sourceEl?.getBoundingClientRect?.();
+    const dx = rect ? Math.round((rect.left + rect.width / 2) - vw / 2) : 0;
+    const dy = rect ? Math.round((rect.top + rect.height / 2) - vh / 2) : 0;
+    const sx = rect ? Math.max(0.06, Math.min(0.42, +(rect.width / vw).toFixed(3))) : 0.14;
+    const sy = rect ? Math.max(0.10, Math.min(0.45, +(rect.height / vh).toFixed(3))) : 0.25;
+    const coverSx = rect ? Math.max(0.28, Math.min(1.1, +(rect.width / 240).toFixed(3))) : 0.5;
+    const coverSy = rect ? Math.max(0.28, Math.min(1.1, +(rect.height / 320).toFixed(3))) : 0.6;
+
+    overlay.style.setProperty('--open-from', pal.coverFrom || '#2d4a44');
+    overlay.style.setProperty('--open-to', pal.coverTo || '#1c312d');
+    overlay.classList.toggle('from-scroll', state.shelfViewMode === 'desk');
+    if (coverEl) coverEl.style.backgroundImage = '';
+
+    $('opening-book-title').textContent = `《${book.title}》`;
+    $('opening-book-genre').textContent = `${book.genre || '典籍'} · ${book.chapterCount} 章`;
+    if ($('opening-pages-caption')) {
+        $('opening-pages-caption').textContent = state.shelfViewMode === 'desk' ? '展简铺席…' : '翻卷入库…';
     }
+
+    // 1. 单序列一体 GPU 全屏展页与掀封动画（飞出 -> 占满全屏 -> 原地无缝融出，绝不接力第二段导致卡顿）
+    overlay.hidden = false;
+    let pageAnim = null;
+    let coverAnim = null;
+
+    if (pagesEl && typeof pagesEl.animate === 'function') {
+        pageAnim = pagesEl.animate([
+            {
+                transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})`,
+                borderRadius: '14px',
+                opacity: 0.96,
+            },
+            {
+                transform: 'translate(0px, 0px) scale(1, 1)',
+                borderRadius: '0px',
+                opacity: 1,
+                offset: 0.56,
+            },
+            {
+                transform: 'translate(0px, 0px) scale(1, 1)',
+                borderRadius: '0px',
+                opacity: 1,
+                offset: 0.66,
+            },
+            {
+                transform: 'translate(0px, 0px) scale(1, 1)',
+                borderRadius: '0px',
+                opacity: 0,
+            },
+        ], {
+            duration: 390,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'forwards',
+        });
+    }
+    if (coverEl && typeof coverEl.animate === 'function') {
+        coverAnim = coverEl.animate([
+            {
+                transform: `translate(${dx}px, ${dy}px) scale(${coverSx}, ${coverSy}) rotateY(0deg)`,
+                opacity: 1,
+            },
+            {
+                transform: `translate(${Math.round(dx * 0.16)}px, ${Math.round(dy * 0.16)}px) scale(1.12, 1.12) rotateY(-126deg)`,
+                opacity: 0.85,
+                offset: 0.62,
+            },
+            {
+                transform: 'translate(0px, 0px) scale(1.42, 1.42) rotateY(-164deg)',
+                opacity: 0,
+            },
+        ], {
+            duration: 240,
+            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+            fill: 'forwards',
+        });
+    }
+
+    // 0ms 即时并发拉取书库数据，在书页铺满遮挡（~195ms）期间悄悄切完底层工作区 DOM
+    const tStart = performance.now();
+    const perf = { start: 0 };
+    const wsPromise = call(api.novelGetWorkspace(book.id)).then(r => { perf.wsMs = Math.round(performance.now() - tStart); return r; });
+    const readmePromise = call(api.novelReadFile(book.id, 'README_看板.md')).catch(() => null).then(r => { perf.readmeMs = Math.round(performance.now() - tStart); return r; });
+    const prepareTimer = new Promise(resolve => setTimeout(resolve, 195));
+
     try {
-        await enterBookWorkspace(book.id);
+        const prepareWorkspaceTask = Promise.all([wsPromise, readmePromise, prepareTimer]).then(
+            async ([ws, readmeFile]) => {
+                perf.enterStartMs = Math.round(performance.now() - tStart);
+                await enterBookWorkspace(book.id, {
+                    preloadedWorkspace: ws,
+                    preloadedFile: readmeFile,
+                });
+                perf.enterEndMs = Math.round(performance.now() - tStart);
+            }
+        );
+        await Promise.all([
+            prepareWorkspaceTask,
+            pageAnim ? pageAnim.finished.then(() => { perf.pageEndMs = Math.round(performance.now() - tStart); }) : Promise.resolve(),
+        ]);
+        perf.fadeEndMs = Math.round(performance.now() - tStart);
+        window.__lastNovelOpenPerf = perf;
+    } catch (err) {
+        toast(`打开典籍失败：${err.message}`, 'error');
     } finally {
+        try { pageAnim?.cancel(); } catch {}
+        try { coverAnim?.cancel(); } catch {}
+        overlay.classList.remove('from-scroll');
         overlay.hidden = true;
+        state.openingBook = false;
     }
 }
 
 // ==================== 视图二：书本仓库工作区 ====================
+
+function applySidebarCollapsed() {
+    const subview = $('subview-files');
+    const expandBtn = $('expand-sidebar-btn');
+    const toggleBtn = $('toggle-sidebar-btn');
+    if (subview) subview.classList.toggle('sidebar-collapsed', state.sidebarCollapsed);
+    if (expandBtn) expandBtn.hidden = !state.sidebarCollapsed;
+    if (toggleBtn) toggleBtn.title = state.sidebarCollapsed ? '展开左侧目录' : '收起左侧目录';
+}
+
+function setSidebarCollapsed(collapsed) {
+    state.sidebarCollapsed = Boolean(collapsed);
+    try {
+        localStorage.setItem(STORAGE_KEYS.sidebarCollapsed, state.sidebarCollapsed ? '1' : '0');
+    } catch { /* ignore */ }
+    applySidebarCollapsed();
+}
 
 function showBookshelfView() {
     if ((state.fileDirty || state.tlDirty) && !window.confirm('当前还有未保存的修改，确定返回书架吗？')) {
@@ -342,6 +615,12 @@ function showBookshelfView() {
     state.workspace = null;
     state.fileDirty = false;
     state.tlDirty = false;
+    state.tlUndoStack = [];
+    state.outlineQuery = '';
+    state.outlineSearchMode = 'outline';
+    state.contentSearchResult = null;
+    if ($('outline-search')) $('outline-search').value = '';
+    syncSearchModeUI();
     $('view-workspace').hidden = true;
     $('view-bookshelf').hidden = false;
     $('back-shelf-btn').hidden = true;
@@ -351,13 +630,19 @@ function showBookshelfView() {
     loadBooks();
 }
 
-async function enterBookWorkspace(bookId, { keepTab = false, keepFile = false } = {}) {
-    const ws = await call(api.novelGetWorkspace(bookId));
+async function enterBookWorkspace(bookId, {
+    keepTab = false,
+    keepFile = false,
+    preloadedWorkspace = null,
+    preloadedFile = null,
+} = {}) {
+    const ws = preloadedWorkspace || await call(api.novelGetWorkspace(bookId));
     state.currentBookId = bookId;
     state.workspace = ws;
     if (!keepTab || !state.timeline) {
         state.timeline = structuredClone(ws.timeline);
         state.tlDirty = false;
+        state.tlUndoStack = [];
     }
 
     $('view-bookshelf').hidden = true;
@@ -369,16 +654,26 @@ async function enterBookWorkspace(bookId, { keepTab = false, keepFile = false } 
     $('ws-book-title').textContent = `《${ws.book.title}》`;
     $('ws-book-meta').textContent = `${ws.book.status || '连载创作中'} · ${ws.book.characterCount} 角色 · ${ws.book.timelineNodeCount} 节点`;
 
+    refreshVolumeDatalist(ws);
+    applySidebarCollapsed();
     updatePendingBadge(ws.editLogs);
-    renderOutlineTree();
-    renderEditLogs();
     if (!keepTab) switchSubview('files');
+    else if (state.activeSubview === 'editlogs') renderEditLogs();
 
-    if (!keepFile || !state.activeFilePath) {
-        await openWorkspaceFile('README_看板.md');
-    } else {
-        await openWorkspaceFile(state.activeFilePath, { skipDirtyPrompt: true });
-    }
+    const targetPath = (!keepFile || !state.activeFilePath) ? 'README_看板.md' : state.activeFilePath;
+    const canUsePreloaded = preloadedFile && preloadedFile.relPath === targetPath;
+    await openWorkspaceFile(targetPath, {
+        skipDirtyPrompt: true,
+        preloadedData: canUsePreloaded ? preloadedFile : null,
+        revealInTree: false,
+    });
+}
+
+function refreshVolumeDatalist(ws) {
+    const dl = $('nch-volume-list');
+    if (!dl) return;
+    const volumes = ws?.outline?.volumes || [];
+    dl.innerHTML = volumes.map(v => `<option value="${escapeHtml(v)}"></option>`).join('');
 }
 
 function updatePendingBadge(logs) {
@@ -404,24 +699,21 @@ function switchSubview(subview) {
     }
 }
 
-function renderOutlineTree() {
-    const container = $('repo-outline-tree');
-    const ws = state.workspace;
-    if (!ws) return;
-    const q = state.outlineQuery.trim().toLowerCase();
-
-    const groups = [
-        { title: '概览与看板', items: ws.outline.rootFiles.filter(f => f.group === 'overview') },
-        { title: '世界观与总纲', items: ws.outline.rootFiles.filter(f => f.group === 'world') },
+function buildOutlineGroups(ws) {
+    return [
+        { id: 'overview', title: '概览与看板', items: ws.outline.rootFiles.filter(f => f.group === 'overview') },
+        { id: 'world', title: '世界观与总纲', items: ws.outline.rootFiles.filter(f => f.group === 'world') },
         {
+            id: 'characters',
             title: '人物与得失档案',
             items: [
                 ...ws.outline.rootFiles.filter(f => f.group === 'characters'),
                 ...ws.outline.characters.map(c => ({ relPath: c.relPath, label: `角色：${c.title}`, exists: true })),
             ],
         },
-        { title: '器物、伏笔与情报', items: ws.outline.rootFiles.filter(f => f.group === 'lore') },
+        { id: 'lore', title: '器物、伏笔与情报', items: ws.outline.rootFiles.filter(f => f.group === 'lore') },
         {
+            id: 'notes',
             title: '考据、废案与摘要',
             items: [
                 ...ws.outline.rootFiles.filter(f => f.group === 'notes'),
@@ -429,10 +721,18 @@ function renderOutlineTree() {
             ],
         },
         {
-            title: `正文章节（${ws.outline.chapters.length}）`,
-            items: ws.outline.chapters.map(c => ({ relPath: c.relPath, label: c.title, exists: true })),
+            id: 'chapters',
+            title: '正文章节',
+            isChapterGroup: true,
+            items: ws.outline.chapters.map(c => ({
+                relPath: c.relPath,
+                label: c.title,
+                volume: c.volume || '',
+                exists: true,
+            })),
         },
         {
+            id: 'logs',
             title: '修改记录与历史快照',
             items: [
                 ...ws.outline.rootFiles.filter(f => f.group === 'logs'),
@@ -440,41 +740,376 @@ function renderOutlineTree() {
             ],
         },
     ];
+}
 
-    container.innerHTML = '';
+function getVolumeKey(volume) {
+    return volume ? `vol:${volume}` : 'vol:__unassigned__';
+}
+
+function ensureOutlineItemVisible(relPath) {
+    const ws = state.workspace;
+    if (!ws || !relPath) return;
+    const groups = buildOutlineGroups(ws);
     for (const grp of groups) {
-        const matched = grp.items.filter(item => !q || String(item.label).toLowerCase().includes(q) || String(item.relPath).toLowerCase().includes(q));
-        if (matched.length === 0) continue;
+        const hit = grp.items.find(item => item.relPath === relPath);
+        if (!hit) continue;
+        if (state.collapsedGroups.delete(grp.id)) {
+            saveStoredSet(STORAGE_KEYS.collapsedGroups, state.collapsedGroups);
+        }
+        if (grp.isChapterGroup && hit.volume) {
+            if (state.collapsedVolumes.delete(getVolumeKey(hit.volume))) {
+                saveStoredSet(STORAGE_KEYS.collapsedVolumes, state.collapsedVolumes);
+            }
+        }
+        break;
+    }
+}
 
-        const titleEl = document.createElement('div');
-        titleEl.className = 'outline-group-title';
-        titleEl.textContent = grp.title;
-        container.appendChild(titleEl);
+function syncSearchModeUI() {
+    const modeBtn = $('outline-search-mode');
+    const input = $('outline-search');
+    const clearBtn = $('outline-search-clear');
+    const foldOps = document.querySelector('.outline-fold-ops');
+    if (modeBtn) {
+        modeBtn.dataset.searchMode = state.outlineSearchMode;
+        modeBtn.textContent = state.outlineSearchMode === 'content' ? '全文中' : '全文';
+        modeBtn.title = state.outlineSearchMode === 'content'
+            ? '当前：全书正文关键词检索（点击切回目录过滤）'
+            : '切换为全书正文关键词检索';
+    }
+    if (input) {
+        input.placeholder = state.outlineSearchMode === 'content'
+            ? '输入正文、人物、物品或伏笔关键词...'
+            : '搜索目录、分卷或章节...';
+    }
+    if (clearBtn) clearBtn.hidden = !state.outlineQuery;
+    if (foldOps) foldOps.hidden = state.outlineSearchMode === 'content' && state.outlineQuery.trim().length > 0;
+}
 
-        for (const item of matched) {
-            const btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = `outline-item${state.activeFilePath === item.relPath ? ' active' : ''}${item.exists ? '' : ' missing'}`;
-            btn.dataset.relPath = item.relPath;
-            btn.innerHTML = `<span class="outline-item-name" title="${escapeHtml(item.relPath)}">${escapeHtml(item.label)}</span>`;
-            btn.addEventListener('click', () => {
-                if (item.relPath === '03_时间线数据.json') {
-                    switchSubview('timeline');
-                    return;
-                }
-                openWorkspaceFile(item.relPath);
-            });
-            container.appendChild(btn);
+function createOutlineItemButton(item, qLower = '') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `outline-item${state.activeFilePath === item.relPath ? ' active' : ''}${item.exists ? '' : ' missing'}`;
+    btn.dataset.relPath = item.relPath;
+    const labelHtml = qLower ? highlightQueryHtml(item.label, qLower) : escapeHtml(item.label);
+    btn.innerHTML = `<span class="outline-item-name" title="${escapeHtml(item.relPath)}">${labelHtml}</span>`;
+    btn.addEventListener('click', () => {
+        if (item.relPath === '03_时间线数据.json') {
+            switchSubview('timeline');
+            return;
+        }
+        openWorkspaceFile(item.relPath);
+    });
+    return btn;
+}
+
+function highlightQueryHtml(text, qLower) {
+    const raw = String(text || '');
+    if (!qLower) return escapeHtml(raw);
+    const idx = raw.toLowerCase().indexOf(qLower);
+    if (idx === -1) return escapeHtml(raw);
+    const before = raw.slice(0, idx);
+    const hit = raw.slice(idx, idx + qLower.length);
+    const after = raw.slice(idx + qLower.length);
+    return `${escapeHtml(before)}<mark class="search-hit">${escapeHtml(hit)}</mark>${escapeHtml(after)}`;
+}
+
+let contentSearchTimer = null;
+function scheduleContentSearch(immediate = false) {
+    clearTimeout(contentSearchTimer);
+    const q = state.outlineQuery.trim();
+    if (!q) {
+        state.contentSearchResult = null;
+        state.contentSearchLoading = false;
+        renderOutlineTree();
+        return;
+    }
+    if (state.outlineSearchMode !== 'content') return;
+    state.contentSearchLoading = true;
+    renderOutlineTree();
+    const run = async () => {
+        if (!state.currentBookId || state.outlineSearchMode !== 'content') return;
+        const targetQuery = state.outlineQuery.trim();
+        if (!targetQuery) return;
+        try {
+            const res = await call(api.novelSearchBook(state.currentBookId, targetQuery, { includeSnapshots: false, limit: 60 }));
+            if (state.outlineQuery.trim() === targetQuery && state.outlineSearchMode === 'content') {
+                state.contentSearchResult = res;
+                state.contentSearchLoading = false;
+                renderOutlineTree();
+            }
+        } catch (err) {
+            state.contentSearchLoading = false;
+            state.contentSearchResult = { query: targetQuery, totalFilesMatched: 0, results: [], error: err.message };
+            renderOutlineTree();
+        }
+    };
+    contentSearchTimer = setTimeout(run, immediate ? 0 : 240);
+}
+
+function scrollToMatchInEditor(query, lineNo) {
+    if (!query && !lineNo) return;
+    const ta = $('markdown-source');
+    const preview = $('markdown-preview');
+    const text = state.currentContent || '';
+
+    if (ta && state.editorMode !== 'preview') {
+        const lines = text.split('\n');
+        let lineStart = 0;
+        const targetLineIdx = Math.max(0, Math.min(lines.length - 1, (Number(lineNo) || 1) - 1));
+        for (let i = 0; i < targetLineIdx; i++) lineStart += lines[i].length + 1;
+        const lineStr = lines[targetLineIdx] || '';
+        const qIdx = query ? lineStr.toLowerCase().indexOf(query.toLowerCase()) : 0;
+        const selStart = qIdx >= 0 ? lineStart + qIdx : lineStart;
+        const selEnd = query && qIdx >= 0 ? selStart + query.length : lineStart + lineStr.length;
+        ta.focus();
+        ta.setSelectionRange(selStart, selEnd);
+        const lineRatio = targetLineIdx / Math.max(1, lines.length);
+        ta.scrollTop = Math.max(0, ta.scrollHeight * lineRatio - ta.clientHeight * 0.35);
+    }
+
+    if (preview && state.editorMode !== 'edit' && query) {
+        const qLower = query.toLowerCase();
+        const blocks = preview.querySelectorAll('p, li, h1, h2, h3, h4, td, blockquote, pre');
+        for (const el of blocks) {
+            if ((el.textContent || '').toLowerCase().includes(qLower)) {
+                el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                break;
+            }
         }
     }
 }
 
-async function openWorkspaceFile(relPath, { skipDirtyPrompt = false } = {}) {
+function renderContentSearchResults(container, hintEl) {
+    const q = state.outlineQuery.trim();
+    const qLower = q.toLowerCase();
+    if (hintEl) {
+        hintEl.textContent = state.contentSearchLoading
+            ? '正在检索全书正文与设定...'
+            : `全文检索：命中 ${state.contentSearchResult?.totalFilesMatched || 0} 个文件`;
+    }
+    if (state.contentSearchLoading) {
+        container.innerHTML = '<div class="outline-empty-tip">正在翻检全书内容，请稍候...</div>';
+        return;
+    }
+    const res = state.contentSearchResult;
+    if (!res || res.results.length === 0) {
+        container.innerHTML = `
+            <div class="outline-empty-tip">
+                未在全书内容中搜到「${escapeHtml(q)}」${res?.error ? `<br>${escapeHtml(res.error)}` : ''}
+                <br><button class="outline-inline-link" type="button" data-switch-outline-search="1">切回仅按目录标题过滤</button>
+            </div>`;
+        container.querySelector('[data-switch-outline-search]')?.addEventListener('click', () => {
+            state.outlineSearchMode = 'outline';
+            syncSearchModeUI();
+            renderOutlineTree();
+        });
+        return;
+    }
+
+    container.innerHTML = '';
+    for (const file of res.results) {
+        const card = document.createElement('div');
+        card.className = 'search-result-card';
+        const headBtn = document.createElement('button');
+        headBtn.type = 'button';
+        headBtn.className = 'search-result-head';
+        headBtn.innerHTML = `
+            <span class="outline-item-name">${highlightQueryHtml(file.label, qLower)}</span>
+            <span class="outline-count">${file.matchCount > 0 ? `${file.matchCount}处` : '标题'}</span>`;
+        headBtn.addEventListener('click', async () => {
+            await openWorkspaceFile(file.relPath);
+            scrollToMatchInEditor(q, file.matches[0]?.lineNo || 1);
+        });
+        card.appendChild(headBtn);
+
+        const pathEl = document.createElement('div');
+        pathEl.className = 'search-result-path';
+        pathEl.textContent = file.volume ? `${file.volume} · ${file.relPath}` : file.relPath;
+        card.appendChild(pathEl);
+
+        for (const m of file.matches) {
+            const snipBtn = document.createElement('button');
+            snipBtn.type = 'button';
+            snipBtn.className = 'search-snippet';
+            snipBtn.innerHTML = `<span class="muted">L${m.lineNo}</span> ${highlightQueryHtml(m.snippet, qLower)}`;
+            snipBtn.addEventListener('click', async () => {
+                await openWorkspaceFile(file.relPath);
+                scrollToMatchInEditor(q, m.lineNo);
+            });
+            card.appendChild(snipBtn);
+        }
+        container.appendChild(card);
+    }
+}
+
+function renderOutlineTree() {
+    const container = $('repo-outline-tree');
+    const hintEl = $('outline-volume-hint');
+    const ws = state.workspace;
+    if (!ws || !container) return;
+
+    syncSearchModeUI();
+    const q = state.outlineQuery.trim();
+    const qLower = q.toLowerCase();
+    if (state.outlineSearchMode === 'content' && q) {
+        renderContentSearchResults(container, hintEl);
+        return;
+    }
+
+    const volumes = ws.outline.volumes || [];
+    if (hintEl) {
+        hintEl.textContent = volumes.length > 0
+            ? `已建 ${volumes.length} 卷 · 共 ${ws.outline.chapters.length} 章`
+            : `共 ${ws.outline.chapters.length} 章（新建章节可填分卷）`;
+    }
+
+    const groups = buildOutlineGroups(ws);
+    container.innerHTML = '';
+    let renderedCount = 0;
+
+    for (const grp of groups) {
+        const matched = grp.items.filter(item =>
+            !qLower
+            || String(item.label).toLowerCase().includes(qLower)
+            || String(item.relPath).toLowerCase().includes(qLower)
+            || String(item.volume || '').toLowerCase().includes(qLower)
+        );
+        if (matched.length === 0) continue;
+        renderedCount += matched.length;
+
+        const isCollapsed = !qLower && state.collapsedGroups.has(grp.id);
+        const groupEl = document.createElement('div');
+        groupEl.className = `outline-group${isCollapsed ? ' collapsed' : ''}`;
+        groupEl.dataset.groupId = grp.id;
+
+        const headerBtn = document.createElement('button');
+        headerBtn.type = 'button';
+        headerBtn.className = 'outline-group-header';
+        headerBtn.setAttribute('aria-expanded', String(!isCollapsed));
+        headerBtn.innerHTML = `
+            <span class="outline-group-left">
+                <span class="outline-caret" aria-hidden="true">▾</span>
+                <span>${escapeHtml(grp.title)}</span>
+            </span>
+            <span class="outline-count">${matched.length}</span>
+        `;
+        headerBtn.addEventListener('click', () => {
+            if (qLower) {
+                groupEl.classList.toggle('collapsed');
+                return;
+            }
+            if (state.collapsedGroups.has(grp.id)) state.collapsedGroups.delete(grp.id);
+            else state.collapsedGroups.add(grp.id);
+            saveStoredSet(STORAGE_KEYS.collapsedGroups, state.collapsedGroups);
+            const nextCollapsed = state.collapsedGroups.has(grp.id);
+            groupEl.classList.toggle('collapsed', nextCollapsed);
+            headerBtn.setAttribute('aria-expanded', String(!nextCollapsed));
+        });
+
+        const bodyEl = document.createElement('div');
+        bodyEl.className = 'outline-group-body';
+
+        if (grp.isChapterGroup && (volumes.length > 0 || matched.some(m => m.volume))) {
+            const byVol = new Map();
+            for (const v of volumes) byVol.set(v, []);
+            for (const item of matched) {
+                const key = item.volume || '';
+                if (!byVol.has(key)) byVol.set(key, []);
+                byVol.get(key).push(item);
+            }
+            for (const [volName, volItems] of byVol.entries()) {
+                if (volItems.length === 0) continue;
+                const volKey = getVolumeKey(volName);
+                const volCollapsed = !qLower && state.collapsedVolumes.has(volKey);
+                const volWrap = document.createElement('div');
+                volWrap.className = `outline-volume${volCollapsed ? ' collapsed' : ''}`;
+
+                const volHead = document.createElement('button');
+                volHead.type = 'button';
+                volHead.className = 'outline-volume-header';
+                volHead.setAttribute('aria-expanded', String(!volCollapsed));
+                volHead.innerHTML = `
+                    <span class="outline-group-left">
+                        <span class="outline-caret" aria-hidden="true">▾</span>
+                        <span class="outline-volume-name">${escapeHtml(volName || '未分卷章节')}</span>
+                    </span>
+                    <span class="outline-count">${volItems.length}</span>
+                `;
+                volHead.addEventListener('click', () => {
+                    if (qLower) {
+                        volWrap.classList.toggle('collapsed');
+                        return;
+                    }
+                    if (state.collapsedVolumes.has(volKey)) state.collapsedVolumes.delete(volKey);
+                    else state.collapsedVolumes.add(volKey);
+                    saveStoredSet(STORAGE_KEYS.collapsedVolumes, state.collapsedVolumes);
+                    const nextVolCollapsed = state.collapsedVolumes.has(volKey);
+                    volWrap.classList.toggle('collapsed', nextVolCollapsed);
+                    volHead.setAttribute('aria-expanded', String(!nextVolCollapsed));
+                });
+
+                const volBody = document.createElement('div');
+                volBody.className = 'outline-volume-body';
+                for (const item of volItems) {
+                    volBody.appendChild(createOutlineItemButton(item, qLower));
+                }
+                volWrap.append(volHead, volBody);
+                bodyEl.appendChild(volWrap);
+            }
+        } else {
+            for (const item of matched) {
+                bodyEl.appendChild(createOutlineItemButton(item, qLower));
+            }
+        }
+
+        groupEl.append(headerBtn, bodyEl);
+        container.appendChild(groupEl);
+    }
+
+    if (renderedCount === 0 && q) {
+        container.innerHTML = `
+            <div class="outline-empty-tip">
+                目录中未找到包含「${escapeHtml(q)}」的条目
+                <br><button class="outline-inline-link" type="button" data-try-content-search="1">改为在全书正文中搜索</button>
+            </div>`;
+        container.querySelector('[data-try-content-search]')?.addEventListener('click', () => {
+            state.outlineSearchMode = 'content';
+            syncSearchModeUI();
+            scheduleContentSearch(true);
+        });
+    }
+}
+
+function collapseAllOutline() {
+    const ws = state.workspace;
+    if (!ws) return;
+    buildOutlineGroups(ws).forEach(g => state.collapsedGroups.add(g.id));
+    (ws.outline.volumes || []).forEach(v => state.collapsedVolumes.add(getVolumeKey(v)));
+    if ((ws.outline.chapters || []).some(c => !c.volume)) state.collapsedVolumes.add(getVolumeKey(''));
+    saveStoredSet(STORAGE_KEYS.collapsedGroups, state.collapsedGroups);
+    saveStoredSet(STORAGE_KEYS.collapsedVolumes, state.collapsedVolumes);
+    renderOutlineTree();
+}
+
+function expandAllOutline() {
+    state.collapsedGroups.clear();
+    state.collapsedVolumes.clear();
+    saveStoredSet(STORAGE_KEYS.collapsedGroups, state.collapsedGroups);
+    saveStoredSet(STORAGE_KEYS.collapsedVolumes, state.collapsedVolumes);
+    renderOutlineTree();
+}
+
+async function openWorkspaceFile(relPath, {
+    skipDirtyPrompt = false,
+    preloadedData = null,
+    revealInTree = true,
+} = {}) {
     if (!skipDirtyPrompt && state.fileDirty && !window.confirm('当前文件尚未保存，切换将丢失未保存内容，确定切换？')) {
         return;
     }
     try {
-        const data = await call(api.novelReadFile(state.currentBookId, relPath));
+        const data = preloadedData || await call(api.novelReadFile(state.currentBookId, relPath));
         state.activeFilePath = data.relPath;
         state.savedContent = data.content;
         state.currentContent = data.content;
@@ -500,8 +1135,11 @@ async function openWorkspaceFile(relPath, { skipDirtyPrompt = false } = {}) {
             hint.hidden = true;
         }
 
+        if (revealInTree) ensureOutlineItemVisible(data.relPath);
         renderEditorPreview();
-        renderOutlineTree();
+        if (!(state.outlineSearchMode === 'content' && state.outlineQuery.trim())) {
+            renderOutlineTree();
+        }
         hideSelectionActionBar();
     } catch (error) {
         toast(`读取失败：${error.message}`, 'error');
@@ -722,6 +1360,7 @@ function renderTimelineView() {
             <div class="tl-node-quick">
                 <button class="tl-mini-btn" type="button" data-tl-action="extend">+ 顺延</button>
                 <button class="tl-mini-btn" type="button" data-tl-action="fork">⑂ 分支</button>
+                <button class="tl-mini-btn danger" type="button" data-tl-action="delete" title="删除此时间节点">✕</button>
             </div>
         `;
 
@@ -731,6 +1370,7 @@ function renderTimelineView() {
                 e.stopPropagation();
                 if (actionBtn.dataset.tlAction === 'extend') addChildTimelineNode(node.id, node.branchId);
                 else if (actionBtn.dataset.tlAction === 'fork') forkTimelineNode(node.id);
+                else if (actionBtn.dataset.tlAction === 'delete') deleteTimelineNode(node.id);
                 return;
             }
             openTimelineDrawer(node.id);
@@ -740,8 +1380,39 @@ function renderTimelineView() {
     }
 
     applyTimelineTransform();
+    updateTimelineToolbarState();
+}
+
+function updateTimelineToolbarState() {
     $('tl-save-btn').disabled = !state.tlDirty;
     $('tl-dirty-dot').hidden = !state.tlDirty;
+    const undoBtn = $('tl-undo-btn');
+    if (undoBtn) undoBtn.disabled = state.tlUndoStack.length === 0;
+}
+
+function pushTimelineUndoSnapshot() {
+    if (!state.timeline) return;
+    state.tlUndoStack.push({
+        timeline: structuredClone(state.timeline),
+        selectedId: state.tlSelectedId,
+        dirty: state.tlDirty,
+    });
+    if (state.tlUndoStack.length > 20) state.tlUndoStack.shift();
+}
+
+function undoTimelineChange() {
+    const snap = state.tlUndoStack.pop();
+    if (!snap) return;
+    state.timeline = snap.timeline;
+    state.tlDirty = true;
+    if (snap.selectedId && state.timeline.nodes.some(n => n.id === snap.selectedId)) {
+        openTimelineDrawer(snap.selectedId);
+    } else {
+        state.tlSelectedId = null;
+        $('tl-drawer').hidden = true;
+        renderTimelineView();
+    }
+    toast('已撤回上一步时间线改动');
 }
 
 function applyTimelineTransform() {
@@ -786,6 +1457,7 @@ function openTimelineDrawer(nodeId) {
 function addChildTimelineNode(parentId, branchId) {
     const tl = state.timeline;
     if (!tl) return;
+    pushTimelineUndoSnapshot();
     const newId = `n-${Date.now()}`;
     const newNode = {
         id: newId,
@@ -805,7 +1477,7 @@ function addChildTimelineNode(parentId, branchId) {
     tl.nodes.push(newNode);
     state.tlDirty = true;
     openTimelineDrawer(newId);
-    toast('已顺延新节点，请在右侧填写详情并点击“更新节点”和“保存时间线”');
+    toast('已新增时间节点，可在右侧编辑，误加点右下“🗑 删除节点”或卡片右上“✕”即可删去');
 }
 
 function forkTimelineNode(parentId) {
@@ -813,6 +1485,7 @@ function forkTimelineNode(parentId) {
     if (!tl) return;
     let sideBranch = tl.branches.find(b => b.id !== 'main');
     if (!sideBranch) {
+        pushTimelineUndoSnapshot();
         sideBranch = { id: `branch-${Date.now()}`, name: '新支线推演', type: 'whatif', color: '#c9a4ff' };
         tl.branches.push(sideBranch);
     }
@@ -823,12 +1496,56 @@ function forkTimelineNode(parentId) {
     addChildTimelineNode(parentId, branchId);
 }
 
+function deleteTimelineNode(nodeId) {
+    const tl = state.timeline;
+    if (!tl || !nodeId) return;
+    const target = tl.nodes.find(n => n.id === nodeId);
+    if (!target) return;
+
+    const directChildren = tl.nodes.filter(n => n.parentId === nodeId);
+    const isFreshPlaceholder =
+        target.title === '新时间事件'
+        && !target.cause
+        && !target.description
+        && !target.outcome
+        && !target.chapterRef
+        && !target.location
+        && (target.characters || []).length === 0
+        && directChildren.length === 0;
+
+    if (!isFreshPlaceholder) {
+        const msg = directChildren.length > 0
+            ? `确定删除节点「${target.title}」吗？\n它的 ${directChildren.length} 个后续子节点将自动接回它的前置父节点（可在保存前随时点“↩ 撤回”恢复）。`
+            : `确定删除节点「${target.title}」吗？（保存前可随时点“↩ 撤回”恢复）`;
+        if (!window.confirm(msg)) return;
+    }
+
+    pushTimelineUndoSnapshot();
+    const fallbackParentId = target.parentId || null;
+    tl.nodes = tl.nodes
+        .filter(n => n.id !== nodeId)
+        .map(n => ({
+            ...n,
+            parentId: n.parentId === nodeId ? fallbackParentId : n.parentId,
+            mergeToId: n.mergeToId === nodeId ? null : n.mergeToId,
+        }));
+
+    if (state.tlSelectedId === nodeId) {
+        state.tlSelectedId = null;
+        $('tl-drawer').hidden = true;
+    }
+    state.tlDirty = true;
+    renderTimelineView();
+    toast(`已删除节点「${target.title}」（点“↩ 撤回”可恢复，记得点“保存时间线”落盘）`);
+}
+
 async function saveTimelineToDisk() {
     if (!state.currentBookId || !state.timeline) return;
     try {
         const res = await call(api.novelSaveTimeline(state.currentBookId, state.timeline, '在思维导图画布更新事件节点与分支'));
         state.timeline = structuredClone(res.timeline);
         state.tlDirty = false;
+        state.tlUndoStack = [];
         renderTimelineView();
         toast('时间线导图已保存，并已同步生成文本表格与修改记录');
         await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
@@ -1415,8 +2132,42 @@ function bindEvents() {
         renderBookshelf();
     });
 
-    $('open-new-book-btn').addEventListener('click', () => openModal('modal-new-book'));
-    $('empty-new-book-btn').addEventListener('click', () => openModal('modal-new-book'));
+    $('shelf-mode-switch')?.addEventListener('click', e => {
+        const chip = e.target.closest('[data-shelf-mode]');
+        if (!chip) return;
+        const nextMode = chip.dataset.shelfMode === 'desk' ? 'desk' : 'cabinet';
+        if (state.shelfViewMode === nextMode) return;
+        state.shelfViewMode = nextMode;
+        try {
+            localStorage.setItem(STORAGE_KEYS.shelfViewMode, nextMode);
+        } catch { /* ignore */ }
+        renderBookshelf();
+    });
+
+    const resetNewBookModalCover = () => {
+        state.nbCoverDataUrl = null;
+        if ($('nb-cover-file')) $('nb-cover-file').value = '';
+        renderCoverPreviewThumb($('nb-cover-preview'), $('nb-cover-reset-btn'), null, $('nb-theme')?.value || 'xianxia');
+    };
+    $('open-new-book-btn').addEventListener('click', () => { resetNewBookModalCover(); openModal('modal-new-book'); });
+    $('empty-new-book-btn').addEventListener('click', () => { resetNewBookModalCover(); openModal('modal-new-book'); });
+
+    $('nb-theme')?.addEventListener('change', () => {
+        if (!state.nbCoverDataUrl) renderCoverPreviewThumb($('nb-cover-preview'), $('nb-cover-reset-btn'), null, $('nb-theme').value);
+    });
+    $('nb-cover-upload-btn')?.addEventListener('click', () => $('nb-cover-file')?.click());
+    $('nb-cover-file')?.addEventListener('change', async e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const dataUrl = await readCoverImageFile(file);
+            state.nbCoverDataUrl = dataUrl;
+            renderCoverPreviewThumb($('nb-cover-preview'), $('nb-cover-reset-btn'), dataUrl, $('nb-theme')?.value);
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+    $('nb-cover-reset-btn')?.addEventListener('click', resetNewBookModalCover);
 
     const createSample = async () => {
         try {
@@ -1444,10 +2195,12 @@ function bindEvents() {
                 title: $('nb-title').value.trim(),
                 genre: $('nb-genre').value,
                 coverTheme: $('nb-theme').value,
+                coverDataUrl: state.nbCoverDataUrl || undefined,
                 author: $('nb-author').value.trim() || '作者',
                 summary: $('nb-summary').value.trim(),
                 withSampleData: false,
             }));
+            state.nbCoverDataUrl = null;
             closeAllModals();
             e.target.reset();
             toast(`已创建《${book.title}》标准仓库`);
@@ -1464,10 +2217,40 @@ function bindEvents() {
         if (pill) switchSubview(pill.dataset.subview);
     });
 
+    $('toggle-sidebar-btn')?.addEventListener('click', () => setSidebarCollapsed(!state.sidebarCollapsed));
+    $('expand-sidebar-btn')?.addEventListener('click', () => setSidebarCollapsed(false));
+
     $('outline-search').addEventListener('input', e => {
         state.outlineQuery = e.target.value;
-        renderOutlineTree();
+        syncSearchModeUI();
+        if (state.outlineSearchMode === 'content') scheduleContentSearch(false);
+        else renderOutlineTree();
     });
+    $('outline-search').addEventListener('keydown', e => {
+        if (e.key === 'Enter' && state.outlineSearchMode === 'content') {
+            e.preventDefault();
+            scheduleContentSearch(true);
+        }
+    });
+    $('outline-search-clear')?.addEventListener('click', () => {
+        state.outlineQuery = '';
+        state.contentSearchResult = null;
+        $('outline-search').value = '';
+        syncSearchModeUI();
+        renderOutlineTree();
+        $('outline-search').focus();
+    });
+    $('outline-search-mode')?.addEventListener('click', () => {
+        state.outlineSearchMode = state.outlineSearchMode === 'outline' ? 'content' : 'outline';
+        syncSearchModeUI();
+        if (state.outlineSearchMode === 'content' && state.outlineQuery.trim()) {
+            scheduleContentSearch(true);
+        } else {
+            renderOutlineTree();
+        }
+    });
+    $('outline-collapse-all-btn')?.addEventListener('click', collapseAllOutline);
+    $('outline-expand-all-btn')?.addEventListener('click', expandAllOutline);
 
     document.querySelectorAll('.mode-btn').forEach(btn => {
         btn.addEventListener('click', () => setEditorMode(btn.dataset.editorMode));
@@ -1619,7 +2402,40 @@ function bindEvents() {
         $('em-status').value = b.status || '';
         $('em-theme').value = b.coverTheme || 'xianxia';
         $('em-summary').value = b.summary || '';
+        state.emCoverMode = 'keep';
+        state.emCoverDataUrl = null;
+        if ($('em-cover-file')) $('em-cover-file').value = '';
+        renderCoverPreviewThumb($('em-cover-preview'), $('em-cover-reset-btn'), b.coverImageUrl || null, b.coverTheme || 'xianxia');
         openModal('modal-edit-meta');
+    });
+
+    $('em-theme')?.addEventListener('change', () => {
+        const b = state.workspace?.book;
+        const activeSrc = state.emCoverMode === 'upload'
+            ? state.emCoverDataUrl
+            : (state.emCoverMode === 'reset' ? null : b?.coverImageUrl);
+        if (!activeSrc) {
+            renderCoverPreviewThumb($('em-cover-preview'), $('em-cover-reset-btn'), null, $('em-theme').value);
+        }
+    });
+    $('em-cover-upload-btn')?.addEventListener('click', () => $('em-cover-file')?.click());
+    $('em-cover-file')?.addEventListener('change', async e => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        try {
+            const dataUrl = await readCoverImageFile(file);
+            state.emCoverMode = 'upload';
+            state.emCoverDataUrl = dataUrl;
+            renderCoverPreviewThumb($('em-cover-preview'), $('em-cover-reset-btn'), dataUrl, $('em-theme')?.value);
+        } catch (err) {
+            toast(err.message, 'error');
+        }
+    });
+    $('em-cover-reset-btn')?.addEventListener('click', () => {
+        state.emCoverMode = 'reset';
+        state.emCoverDataUrl = null;
+        if ($('em-cover-file')) $('em-cover-file').value = '';
+        renderCoverPreviewThumb($('em-cover-preview'), $('em-cover-reset-btn'), null, $('em-theme')?.value || 'xianxia');
     });
 
     $('form-new-char').addEventListener('submit', async e => {
@@ -1644,9 +2460,11 @@ function bindEvents() {
     $('form-new-chap').addEventListener('submit', async e => {
         e.preventDefault();
         const noVal = parseInt($('nch-no').value, 10);
+        const volume = $('nch-volume')?.value.trim() || '';
         try {
             const res = await call(api.novelCreateChapter(state.currentBookId, {
                 title: $('nch-title').value.trim(),
+                volume: volume || undefined,
                 chapterNo: Number.isFinite(noVal) && noVal > 0 ? noVal : undefined,
             }));
             closeAllModals();
@@ -1668,9 +2486,17 @@ function bindEvents() {
                 coverTheme: $('em-theme').value,
                 summary: $('em-summary').value.trim(),
             }));
+            if (state.emCoverMode === 'upload' && state.emCoverDataUrl) {
+                await call(api.novelSetBookCover(state.currentBookId, { coverDataUrl: state.emCoverDataUrl }));
+            } else if (state.emCoverMode === 'reset') {
+                await call(api.novelSetBookCover(state.currentBookId, { resetDefault: true }));
+            }
+            state.emCoverMode = 'keep';
+            state.emCoverDataUrl = null;
             closeAllModals();
             toast('封面与典籍元信息已更新');
             await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
+            await loadBooks();
         } catch (err) {
             toast(err.message, 'error');
         }
@@ -1691,6 +2517,7 @@ function bindEvents() {
     });
     $('tl-add-root-btn').addEventListener('click', () => addChildTimelineNode(null, state.timeline?.branches?.[0]?.id));
     $('tl-add-branch-btn').addEventListener('click', () => openModal('modal-new-branch'));
+    $('tl-undo-btn')?.addEventListener('click', undoTimelineChange);
     $('tl-save-btn').addEventListener('click', saveTimelineToDisk);
     $('tl-drawer-close').addEventListener('click', () => { $('tl-drawer').hidden = true; state.tlSelectedId = null; renderTimelineView(); });
 
@@ -1731,6 +2558,7 @@ function bindEvents() {
         e.preventDefault();
         const node = state.timeline?.nodes.find(n => n.id === state.tlSelectedId);
         if (!node) return;
+        pushTimelineUndoSnapshot();
         node.title = $('tln-title').value.trim() || '未命名事件';
         node.timeLabel = $('tln-time').value.trim() || '时间待定';
         node.location = $('tln-location').value.trim();
@@ -1754,12 +2582,16 @@ function bindEvents() {
     $('tln-fork-btn').addEventListener('click', () => {
         if (state.tlSelectedId) forkTimelineNode(state.tlSelectedId);
     });
+    $('tln-delete-btn')?.addEventListener('click', () => {
+        if (state.tlSelectedId) deleteTimelineNode(state.tlSelectedId);
+    });
 
     $('form-new-branch').addEventListener('submit', e => {
         e.preventDefault();
         if (!state.timeline) return;
         const name = $('nbr-name').value.trim();
         if (!name) return;
+        pushTimelineUndoSnapshot();
         const id = `branch-${Date.now()}`;
         state.timeline.branches.push({
             id,

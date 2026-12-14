@@ -106,6 +106,47 @@ test('NovelLibraryService 完整建书、读写留痕备注、分支时间线同
         const chapRes = await svc.createChapter('沧海问剑测试', { title: '海雾初起' });
         assert.match(chapRes.relPath, /^正文\/第002章_海雾初起\.md$/);
 
+        // 支持分卷子目录建章，并计入总章数、分卷清单、中文卷序排列与全书搜索
+        await svc.createChapter('沧海问剑测试', {
+            title: '云州起风',
+            volume: '第二卷_云州风雪',
+        });
+        const volChapRes = await svc.createChapter('沧海问剑测试', {
+            title: '青崖雷劫',
+            volume: '第一卷_潜龙出渊',
+        });
+        assert.match(volChapRes.relPath, /^正文\/第一卷_潜龙出渊\/第004章_青崖雷劫\.md$/);
+
+        const wsAfterVol = await svc.getBookWorkspace('沧海问剑测试');
+        assert.ok(wsAfterVol.book.chapterCount >= 4);
+        assert.ok(wsAfterVol.outline.volumes.includes('第一卷_潜龙出渊'));
+        assert.ok(wsAfterVol.outline.volumes.indexOf('第一卷_潜龙出渊') < wsAfterVol.outline.volumes.indexOf('第二卷_云州风雪'));
+        assert.equal(
+            wsAfterVol.outline.chapters.find(c => c.relPath === volChapRes.relPath)?.volume,
+            '第一卷_潜龙出渊'
+        );
+
+        const searchRes = await svc.searchBookContent('沧海问剑测试', '灵气消耗规则');
+        assert.ok(searchRes.totalFilesMatched >= 1);
+        assert.ok(searchRes.results.some(r => r.relPath === '00_世界观与核心设定.md' && r.matches.length >= 1));
+
+        // 删掉时间线节点时清除悬空引用并保存自洽
+        wsAfterVol.timeline.nodes = wsAfterVol.timeline.nodes.filter(n => n.id !== 'n-4');
+        const cleanedTl = await svc.saveTimeline('沧海问剑测试', wsAfterVol.timeline, '删除节点 n-4');
+        const orphan = cleanedTl.timeline.nodes.find(n => n.id === 'n-test-branch');
+        assert.equal(orphan.parentId, null);
+
+        // 自定义封面保存、格式拒绝、以及恢复默认（不物理删除任何文件）
+        const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        await assert.rejects(() => svc.setBookCover('沧海问剑测试', { coverDataUrl: 'data:text/html;base64,PHNjcmlwdD4=' }), /仅支持上传/);
+        const withCover = await svc.setBookCover('沧海问剑测试', { coverDataUrl: fakePng });
+        assert.equal(withCover.coverImage, 'cover.png');
+        assert.ok(withCover.coverImageUrl && withCover.coverImageUrl.startsWith('file://'));
+
+        const resetCover = await svc.setBookCover('沧海问剑测试', { resetDefault: true });
+        assert.equal(resetCover.coverImage, null);
+        assert.equal(resetCover.coverImageUrl, null);
+
         // 核销修改记录状态
         const logs2 = await svc.listEditLogs('沧海问剑测试');
         assert.ok(logs2.length >= 4);
@@ -216,6 +257,22 @@ test('novelHandlers IPC 守卫只放行合法应用页面并打通全链路调�
         const readBack = await handlers.get('novel:read-file')(validEvt, '星海问道', 'README_看板.md');
         assert.equal(readBack.success, true);
         assert.ok(readBack.data.content.includes('测试更新内容'));
+
+        const searchIpc = await handlers.get('novel:search-book')(validEvt, '星海问道', '星海问道');
+        assert.equal(searchIpc.success, true);
+        assert.ok(searchIpc.data.results.length >= 1);
+
+        const deniedSearch = await handlers.get('novel:search-book')(makeEvent(evilUrl), '星海问道', 'test');
+        assert.equal(deniedSearch.success, false);
+        assert.match(deniedSearch.error, /无权/);
+
+        const fakePng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+        const coverIpc = await handlers.get('novel:set-book-cover')(validEvt, '星海问道', { coverDataUrl: fakePng });
+        assert.equal(coverIpc.success, true);
+        assert.equal(coverIpc.data.coverImage, 'cover.png');
+        const deniedCover = await handlers.get('novel:set-book-cover')(makeEvent(evilUrl), '星海问道', { resetDefault: true });
+        assert.equal(deniedCover.success, false);
+        assert.match(deniedCover.error, /无权/);
 
         const deniedChat = await handlers.get('novel:agent-chat')(makeEvent(evilUrl), { messages: [{ role: 'user', content: 'hi' }] });
         assert.equal(deniedChat.success, false);

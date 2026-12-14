@@ -43,9 +43,10 @@ const writeQueues = new Map();
 function enqueueWrite(key, task) {
     const prev = writeQueues.get(key) || Promise.resolve();
     const next = prev.then(task, task);
-    writeQueues.set(key, next.finally(() => {
-        if (writeQueues.get(key) === next) writeQueues.delete(key);
-    }));
+    const tail = next.catch(() => {}).finally(() => {
+        if (writeQueues.get(key) === tail) writeQueues.delete(key);
+    });
+    writeQueues.set(key, tail);
     return next;
 }
 
@@ -75,6 +76,36 @@ function assertSafeNameSegment(segment, label = '名称') {
         throw new Error(`${label}不能使用系统保留名称。`);
     }
     return trimmed;
+}
+
+const MAX_COVER_BYTES = 8 * 1024 * 1024;
+const COVER_MIME_EXT = Object.freeze({
+    'image/png': 'png',
+    'image/jpeg': 'jpg',
+    'image/jpg': 'jpg',
+    'image/webp': 'webp',
+});
+
+function parseCoverDataUrl(dataUrl) {
+    if (typeof dataUrl !== 'string') throw new Error('封面图片数据格式无效。');
+    const trimmed = dataUrl.trim();
+    const match = trimmed.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=\s]+)$/i);
+    if (!match) {
+        throw new Error('仅支持上传 PNG、JPG 或 WEBP 格式图片作为封面。');
+    }
+    const ext = COVER_MIME_EXT[match[1].toLowerCase()];
+    const buffer = Buffer.from(match[2].replace(/\s+/g, ''), 'base64');
+    if (!buffer.length) throw new Error('封面图片内容为空。');
+    if (buffer.length > MAX_COVER_BYTES) {
+        throw new Error('封面图片大小不能超过 8MB。');
+    }
+    return { ext, buffer };
+}
+
+function toLocalFileUrl(absPath, cacheTag = '') {
+    const normalized = path.resolve(absPath).replace(/\\/g, '/');
+    const url = normalized.startsWith('/') ? `file://${normalized}` : `file:///${normalized}`;
+    return cacheTag ? `${url}?t=${encodeURIComponent(String(cacheTag))}` : url;
 }
 
 function resolveRootDir(customRoot) {
@@ -199,6 +230,101 @@ function parseEditLogs(markdown) {
     return items;
 }
 
+const naturalCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
+const CN_DIGITS = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+const CN_UNITS = { 十: 10, 百: 100, 千: 1000, 万: 10000 };
+
+function parseChineseNumeral(str) {
+    let total = 0;
+    let section = 0;
+    let num = 0;
+    for (const ch of String(str || '')) {
+        if (ch in CN_DIGITS) {
+            num = CN_DIGITS[ch];
+        } else if (ch in CN_UNITS) {
+            const unit = CN_UNITS[ch];
+            if (unit === 10000) {
+                section = (section + num) * unit;
+                total += section;
+                section = 0;
+            } else {
+                section += (num || (unit === 10 ? 1 : 0)) * unit;
+            }
+            num = 0;
+        }
+    }
+    return total + section + num;
+}
+
+function normalizeSortKey(str) {
+    return String(str || '').replace(/(^|[/\\_\s\-])(第|卷|部|集|篇|回)([零〇一二两三四五六七八九十百千万]+)/g, (_m, lead, prefix, cn) => {
+        const val = parseChineseNumeral(cn);
+        return `${lead}${prefix}${String(val).padStart(6, '0')}`;
+    });
+}
+
+function compareChineseNatural(a, b) {
+    return naturalCollator.compare(normalizeSortKey(a), normalizeSortKey(b));
+}
+
+function extractVolumeFromFileName(fileName) {
+    const base = String(fileName || '').replace(/\.(md|txt|json)$/i, '');
+    const m = base.match(/^((?:第[\d一二三四五六七八九十百千万]+卷|卷[\d一二三四五六七八九十百]+))[\s_·\-—:：]+(.+)$/);
+    if (!m) return { volume: '', shortTitle: base };
+    return { volume: m[1].trim(), shortTitle: m[2].trim() || base };
+}
+
+async function collectSubFiles(bookDir, subDirName, { maxDepth = 3 } = {}) {
+    const rootSub = path.join(bookDir, subDirName);
+    if (!await fs.pathExists(rootSub)) return { files: [], subDirs: [] };
+
+    const files = [];
+    const subDirs = [];
+
+    const walk = async (dir, relParts, depth) => {
+        const entries = await fs.readdir(dir, { withFileTypes: true });
+        for (const entry of entries) {
+            if (entry.name.startsWith('.') || entry.name.startsWith('_')) continue;
+            if (entry.isDirectory()) {
+                if (depth === 0 && subDirName === '正文') {
+                    subDirs.push(entry.name);
+                }
+                if (depth < maxDepth) {
+                    await walk(path.join(dir, entry.name), [...relParts, entry.name], depth + 1);
+                }
+                continue;
+            }
+            if (!entry.isFile()) continue;
+            const relInsideSub = [...relParts, entry.name].join('/');
+            const relPath = `${subDirName}/${relInsideSub}`;
+            let volume = '';
+            let title = entry.name.replace(/\.(md|txt|json)$/i, '');
+            if (subDirName === '正文') {
+                if (relParts.length > 0) {
+                    volume = relParts[0];
+                } else {
+                    const parsed = extractVolumeFromFileName(entry.name);
+                    if (parsed.volume) {
+                        volume = parsed.volume;
+                        title = parsed.shortTitle;
+                    }
+                }
+            }
+            files.push({
+                name: entry.name,
+                title,
+                relPath,
+                volume,
+            });
+        }
+    };
+
+    await walk(rootSub, [], 0);
+    files.sort((a, b) => compareChineseNatural(a.relPath, b.relPath));
+    subDirs.sort((a, b) => compareChineseNatural(a, b));
+    return { files, subDirs };
+}
+
 function normalizeTimelineData(raw, bookTitle = '未命名作品') {
     const data = raw && typeof raw === 'object' ? raw : {};
     const branches = Array.isArray(data.branches) && data.branches.length > 0
@@ -213,13 +339,14 @@ function normalizeTimelineData(raw, bookTitle = '未命名作品') {
             { id: 'shadow', name: '暗线布局', type: 'shadow', color: '#6cd4ff' },
             { id: 'whatif', name: '如果线（分支推演）', type: 'whatif', color: '#c9a4ff' },
         ];
-    const nodes = Array.isArray(data.nodes)
+    const validBranchIds = new Set(branches.map(b => b.id));
+    const rawNodes = Array.isArray(data.nodes)
         ? data.nodes.map((n, idx) => ({
             id: String(n.id || `node-${idx + 1}`),
             title: String(n.title || '未命名事件'),
             timeLabel: String(n.timeLabel || `节点 ${idx + 1}`),
             location: String(n.location || ''),
-            branchId: String(n.branchId || branches[0].id),
+            branchId: validBranchIds.has(String(n.branchId || '')) ? String(n.branchId) : branches[0].id,
             parentId: n.parentId ? String(n.parentId) : null,
             mergeToId: n.mergeToId ? String(n.mergeToId) : null,
             isMajor: Boolean(n.isMajor),
@@ -231,6 +358,12 @@ function normalizeTimelineData(raw, bookTitle = '未命名作品') {
             updatedAt: String(n.updatedAt || nowStamp()),
         }))
         : [];
+    const validNodeIds = new Set(rawNodes.map(n => n.id));
+    const nodes = rawNodes.map(n => ({
+        ...n,
+        parentId: n.parentId && n.parentId !== n.id && validNodeIds.has(n.parentId) ? n.parentId : null,
+        mergeToId: n.mergeToId && n.mergeToId !== n.id && validNodeIds.has(n.mergeToId) ? n.mergeToId : null,
+    }));
     return {
         version: 1,
         bookTitle: String(data.bookTitle || bookTitle),
@@ -728,47 +861,40 @@ class NovelLibraryService {
         const themeKey = meta?.coverTheme && COVER_THEMES[meta.coverTheme] ? meta.coverTheme : pickThemeByGenre(genre);
         const palette = COVER_THEMES[themeKey];
 
-        // 统计正文章节与字数
-        const chapterDir = path.join(bookDir, '正文');
-        let chapterCount = 0;
-        let wordCount = 0;
-        if (await fs.pathExists(chapterDir)) {
-            const chapterEntries = await fs.readdir(chapterDir, { withFileTypes: true });
-            for (const ch of chapterEntries) {
-                if (!ch.isFile() || !/\.(md|txt)$/i.test(ch.name)) continue;
-                chapterCount += 1;
-                const raw = await fs.readFile(path.join(chapterDir, ch.name), 'utf8');
-                wordCount += countContentChars(stripRemarkBlockForCount(raw));
-            }
-        }
+        // 并行统计正文章节与字数（支持分卷子目录）、角色数、时间线与待整理记录
+        const [chapterRes, charRes, timelineRes, logMd, stat] = await Promise.all([
+            collectSubFiles(bookDir, '正文'),
+            collectSubFiles(bookDir, '角色档案'),
+            fs.pathExists(path.join(bookDir, TIMELINE_DATA_FILE))
+                .then(exists => (exists ? fs.readJson(path.join(bookDir, TIMELINE_DATA_FILE)).catch(() => null) : null)),
+            fs.pathExists(path.join(bookDir, USER_EDIT_LOG_FILE))
+                .then(exists => (exists ? fs.readFile(path.join(bookDir, USER_EDIT_LOG_FILE), 'utf8').catch(() => '') : '')),
+            fs.stat(bookDir),
+        ]);
 
-        // 统计角色档案数
-        const charDir = path.join(bookDir, '角色档案');
-        let characterCount = 0;
-        if (await fs.pathExists(charDir)) {
-            const charEntries = await fs.readdir(charDir, { withFileTypes: true });
-            characterCount = charEntries.filter(c => c.isFile() && /\.(md|txt)$/i.test(c.name)).length;
-        }
+        const textChapters = chapterRes.files.filter(ch => /\.(md|txt)$/i.test(ch.name));
+        const chapterContents = await Promise.all(
+            textChapters.map(ch => fs.readFile(path.join(bookDir, ...ch.relPath.split('/')), 'utf8').catch(() => ''))
+        );
+        const chapterCount = textChapters.length;
+        const wordCount = chapterContents.reduce((sum, raw) => sum + countContentChars(stripRemarkBlockForCount(raw)), 0);
+        const characterCount = charRes.files.filter(c => /\.(md|txt)$/i.test(c.name)).length;
+        const timelineNodeCount = Array.isArray(timelineRes?.nodes) ? timelineRes.nodes.length : 0;
+        const pendingEditCount = logMd ? parseEditLogs(logMd).filter(item => item.status === 'pending').length : 0;
+        const updatedAt = meta?.updatedAt || stat.mtime.toISOString();
 
-        // 统计时间线节点数
-        let timelineNodeCount = 0;
-        const timelinePath = path.join(bookDir, TIMELINE_DATA_FILE);
-        if (await fs.pathExists(timelinePath)) {
+        let coverImage = null;
+        let coverImageUrl = null;
+        if (typeof meta?.coverImage === 'string' && meta.coverImage.trim()) {
             try {
-                const tData = await fs.readJson(timelinePath);
-                if (Array.isArray(tData?.nodes)) timelineNodeCount = tData.nodes.length;
-            } catch (_e) { /* ignore */ }
+                const { relPath: cleanCoverRel, absPath: coverAbs } = resolveInsideBook(bookDir, meta.coverImage);
+                if (/\.(png|jpg|jpeg|webp)$/i.test(cleanCoverRel) && await fs.pathExists(coverAbs)) {
+                    coverImage = cleanCoverRel;
+                    coverImageUrl = toLocalFileUrl(coverAbs, meta?.coverUpdatedAt || updatedAt);
+                }
+            } catch (_e) { /* ignore invalid cover ref */ }
         }
 
-        // 统计待整理修改记录数
-        let pendingEditCount = 0;
-        const logPath = path.join(bookDir, USER_EDIT_LOG_FILE);
-        if (await fs.pathExists(logPath)) {
-            const logMd = await fs.readFile(logPath, 'utf8');
-            pendingEditCount = parseEditLogs(logMd).filter(item => item.status === 'pending').length;
-        }
-
-        const stat = await fs.stat(bookDir);
         return {
             id: safeId,
             title: meta?.title || safeId,
@@ -778,13 +904,15 @@ class NovelLibraryService {
             status: meta?.status || '连载创作中',
             coverTheme: themeKey,
             palette: meta?.palette || palette,
+            coverImage,
+            coverImageUrl,
             chapterCount,
             wordCount,
             characterCount,
             timelineNodeCount,
             pendingEditCount,
             createdAt: meta?.createdAt || stat.birthtime.toISOString(),
-            updatedAt: meta?.updatedAt || stat.mtime.toISOString(),
+            updatedAt,
         };
     }
 
@@ -796,7 +924,7 @@ class NovelLibraryService {
             throw new Error(`书库中已存在名为《${title}》的目录，请更换书名或直接打开已有仓库。`);
         }
 
-        return enqueueWrite(bookDir, async () => {
+        await enqueueWrite(bookDir, async () => {
             await fs.ensureDir(bookDir);
             for (const sub of ['角色档案', '考据资料', '快照备份', '正文']) {
                 await fs.ensureDir(path.join(bookDir, sub));
@@ -814,41 +942,46 @@ class NovelLibraryService {
                 await fs.ensureDir(path.dirname(absPath));
                 await fs.writeFile(absPath, content, 'utf8');
             }
-            return this.summarizeBook(title);
         });
+        if (payload.coverDataUrl) {
+            await this.setBookCover(title, { coverDataUrl: payload.coverDataUrl });
+        }
+        return this.summarizeBook(title);
     }
 
     async getBookWorkspace(bookId) {
         const { bookId: safeId, bookDir } = resolveBookDir(this.rootDir, bookId);
-        const book = await this.summarizeBook(safeId);
+        const timelinePath = path.join(bookDir, TIMELINE_DATA_FILE);
 
-        const listSubFiles = async (subDirName) => {
-            const dir = path.join(bookDir, subDirName);
-            if (!await fs.pathExists(dir)) return [];
-            const items = await fs.readdir(dir, { withFileTypes: true });
-            return items
-                .filter(i => i.isFile() && !i.name.startsWith('.'))
-                .map(i => ({
-                    name: i.name,
-                    title: i.name.replace(/\.(md|txt|json)$/i, ''),
-                    relPath: `${subDirName}/${i.name}`,
-                }))
-                .sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
-        };
-
-        const rootFiles = [];
-        for (const tpl of BOOK_ROOT_TEMPLATES) {
-            const p = path.join(bookDir, tpl.file);
-            const exists = await fs.pathExists(p);
-            rootFiles.push({
+        const [
+            book,
+            rootTemplateExists,
+            rootDirEntries,
+            charRes,
+            refRes,
+            chapRes,
+            snapRes,
+            rawTimeline,
+            editLogs,
+        ] = await Promise.all([
+            this.summarizeBook(safeId),
+            Promise.all(BOOK_ROOT_TEMPLATES.map(async tpl => ({
                 relPath: tpl.file,
                 label: tpl.label,
                 group: tpl.group,
-                exists,
-            });
-        }
-        // 兼容用户在根目录额外放的自定义 md/txt 文件
-        const rootDirEntries = await fs.readdir(bookDir, { withFileTypes: true });
+                exists: await fs.pathExists(path.join(bookDir, tpl.file)),
+            }))),
+            fs.readdir(bookDir, { withFileTypes: true }),
+            collectSubFiles(bookDir, '角色档案'),
+            collectSubFiles(bookDir, '考据资料'),
+            collectSubFiles(bookDir, '正文'),
+            collectSubFiles(bookDir, '快照备份'),
+            fs.pathExists(timelinePath)
+                .then(exists => (exists ? fs.readJson(timelinePath).catch(() => null) : null)),
+            this.listEditLogs(safeId),
+        ]);
+
+        const rootFiles = [...rootTemplateExists];
         for (const entry of rootDirEntries) {
             if (!entry.isFile() || entry.name.startsWith('.')) continue;
             if (entry.name === 'book.json') continue;
@@ -863,34 +996,120 @@ class NovelLibraryService {
             }
         }
 
-        const characters = await listSubFiles('角色档案');
-        const references = await listSubFiles('考据资料');
-        const chapters = await listSubFiles('正文');
-        const snapshots = await listSubFiles('快照备份');
-
-        let timeline = normalizeTimelineData({ bookTitle: book.title, nodes: [] }, book.title);
-        const timelinePath = path.join(bookDir, TIMELINE_DATA_FILE);
-        if (await fs.pathExists(timelinePath)) {
-            try {
-                timeline = normalizeTimelineData(await fs.readJson(timelinePath), book.title);
-            } catch (_e) { /* keep default */ }
+        const volumeSet = new Set(chapRes.subDirs);
+        for (const ch of chapRes.files) {
+            if (ch.volume) volumeSet.add(ch.volume);
         }
-
-        const editLogs = await this.listEditLogs(safeId);
+        const volumes = Array.from(volumeSet).sort((a, b) => compareChineseNatural(a, b));
+        const timeline = normalizeTimelineData(rawTimeline || { bookTitle: book.title, nodes: [] }, book.title);
 
         return {
             book,
             bookDir,
             outline: {
                 rootFiles,
-                characters,
-                references,
-                chapters,
-                snapshots,
+                characters: charRes.files,
+                references: refRes.files,
+                chapters: chapRes.files,
+                snapshots: snapRes.files,
+                volumes,
             },
             timeline,
             editLogs,
             coverThemes: COVER_THEMES,
+        };
+    }
+
+    async searchBookContent(bookId, query = '', options = {}) {
+        const { bookDir } = resolveBookDir(this.rootDir, bookId);
+        const q = String(query || '').trim();
+        if (!q) return { query: '', totalFilesMatched: 0, results: [] };
+        const qLower = q.toLowerCase();
+        const limit = Math.max(1, Math.min(100, Number(options.limit) || 60));
+        const includeSnapshots = Boolean(options.includeSnapshots);
+
+        const [rootEntries, chapRes, charRes, refRes, snapRes] = await Promise.all([
+            fs.readdir(bookDir, { withFileTypes: true }),
+            collectSubFiles(bookDir, '正文'),
+            collectSubFiles(bookDir, '角色档案'),
+            collectSubFiles(bookDir, '考据资料'),
+            includeSnapshots ? collectSubFiles(bookDir, '快照备份') : Promise.resolve({ files: [] }),
+        ]);
+
+        const tplMap = new Map(BOOK_ROOT_TEMPLATES.map(t => [t.file, t]));
+        const candidates = [];
+        for (const entry of rootEntries) {
+            if (!entry.isFile() || entry.name.startsWith('.') || entry.name === 'book.json') continue;
+            if (!/\.(md|txt|json)$/i.test(entry.name)) continue;
+            const tpl = tplMap.get(entry.name);
+            candidates.push({
+                relPath: entry.name,
+                label: tpl ? tpl.label : entry.name.replace(/\.(md|txt|json)$/i, ''),
+                group: tpl ? tpl.group : 'notes',
+                volume: '',
+            });
+        }
+        for (const c of charRes.files) candidates.push({ ...c, label: `角色：${c.title}`, group: 'characters' });
+        for (const r of refRes.files) candidates.push({ ...r, label: `考据：${r.title}`, group: 'notes' });
+        for (const ch of chapRes.files) candidates.push({ ...ch, label: ch.title, group: 'chapters' });
+        for (const s of snapRes.files) candidates.push({ ...s, label: `快照：${s.title}`, group: 'logs' });
+
+        const results = [];
+        await Promise.all(candidates.map(async item => {
+            const absPath = path.join(bookDir, ...item.relPath.split('/'));
+            let stat;
+            try {
+                stat = await fs.stat(absPath);
+            } catch {
+                return;
+            }
+            if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return;
+            const text = await fs.readFile(absPath, 'utf8').catch(() => '');
+            const titleMatched = String(item.label).toLowerCase().includes(qLower)
+                || String(item.relPath).toLowerCase().includes(qLower);
+
+            const lines = text.split(/\r?\n/);
+            const matches = [];
+            let matchCount = 0;
+            for (let i = 0; i < lines.length; i++) {
+                const line = lines[i];
+                const pos = line.toLowerCase().indexOf(qLower);
+                if (pos === -1) continue;
+                matchCount += 1;
+                if (matches.length < 3) {
+                    const start = Math.max(0, pos - 22);
+                    const end = Math.min(line.length, pos + q.length + 34);
+                    const prefix = start > 0 ? '…' : '';
+                    const suffix = end < line.length ? '…' : '';
+                    matches.push({
+                        lineNo: i + 1,
+                        snippet: `${prefix}${line.slice(start, end).trim()}${suffix}`,
+                        matchedText: line.slice(pos, pos + q.length),
+                    });
+                }
+            }
+            if (!titleMatched && matchCount === 0) return;
+            results.push({
+                relPath: item.relPath,
+                label: item.label,
+                group: item.group,
+                volume: item.volume || '',
+                titleMatched,
+                matchCount,
+                matches,
+            });
+        }));
+
+        results.sort((a, b) => {
+            if (a.titleMatched !== b.titleMatched) return a.titleMatched ? -1 : 1;
+            if (b.matchCount !== a.matchCount) return b.matchCount - a.matchCount;
+            return compareChineseNatural(a.relPath, b.relPath);
+        });
+
+        return {
+            query: q,
+            totalFilesMatched: results.length,
+            results: results.slice(0, limit),
         };
     }
 
@@ -1048,14 +1267,18 @@ class NovelLibraryService {
     async createChapter(bookId, payload = {}) {
         const { bookDir } = resolveBookDir(this.rootDir, bookId);
         const chapterTitle = assertSafeNameSegment(payload.title || '', '章节标题');
-        const chapterDir = path.join(bookDir, '正文');
-        await fs.ensureDir(chapterDir);
-        const existing = (await fs.readdir(chapterDir)).filter(f => /\.(md|txt)$/i.test(f));
+        const volumeName = payload.volume ? assertSafeNameSegment(payload.volume, '分卷名') : '';
+        const chapterRoot = path.join(bookDir, '正文');
+        await fs.ensureDir(chapterRoot);
+        const existingRes = await collectSubFiles(bookDir, '正文');
+        const existingTextCount = existingRes.files.filter(f => /\.(md|txt)$/i.test(f.name)).length;
         const no = Number.isInteger(payload.chapterNo) && payload.chapterNo > 0
             ? payload.chapterNo
-            : existing.length + 1;
+            : existingTextCount + 1;
         const padded = String(no).padStart(3, '0');
-        const relPath = `正文/第${padded}章_${chapterTitle}.md`;
+        const relPath = volumeName
+            ? `正文/${volumeName}/第${padded}章_${chapterTitle}.md`
+            : `正文/第${padded}章_${chapterTitle}.md`;
         const { absPath } = resolveInsideBook(bookDir, relPath);
         if (await fs.pathExists(absPath)) {
             throw new Error(`章节文件已存在：${relPath}`);
@@ -1069,12 +1292,12 @@ class NovelLibraryService {
             '---',
             EDIT_MARKER_START,
             '## 修改备注',
-            `- [${now}] 修改位置：新建章节 | 改动前：无 | 改动后：创建第${padded}章 ${chapterTitle} | 原因：插件内新建章节`,
+            `- [${now}] 修改位置：新建章节 | 改动前：无 | 改动后：创建${volumeName ? `【${volumeName}】` : ''}第${padded}章 ${chapterTitle} | 原因：插件内新建章节`,
             '',
         ].join('\n');
         return this.saveBookFile(bookId, relPath, md, {
             appendRemark: false,
-            summary: `新建第${padded}章《${chapterTitle}》`,
+            summary: `新建${volumeName ? `${volumeName} · ` : ''}第${padded}章《${chapterTitle}》`,
         });
     }
 
@@ -1101,6 +1324,42 @@ class NovelLibraryService {
                 palette: COVER_THEMES[nextTheme],
                 createdAt: meta.createdAt || nowStamp(),
                 updatedAt: nowStamp(),
+            };
+            await fs.writeJson(metaPath, next, { spaces: 2 });
+            return this.summarizeBook(safeId);
+        });
+    }
+
+    async setBookCover(bookId, payload = {}) {
+        const { bookId: safeId, bookDir } = resolveBookDir(this.rootDir, bookId);
+        if (!await fs.pathExists(bookDir)) throw new Error(`未找到小说仓库：${safeId}`);
+        return enqueueWrite(bookDir, async () => {
+            const metaPath = path.join(bookDir, 'book.json');
+            let meta = {};
+            if (await fs.pathExists(metaPath)) {
+                try {
+                    meta = await fs.readJson(metaPath);
+                } catch (_e) {
+                    meta = {};
+                }
+            }
+            const stamp = nowStamp();
+            let coverImage = meta.coverImage || null;
+            if (payload.resetDefault) {
+                coverImage = null;
+            } else if (payload.coverDataUrl) {
+                const { ext, buffer } = parseCoverDataUrl(payload.coverDataUrl);
+                const relCover = `cover.${ext}`;
+                const { absPath } = resolveInsideBook(bookDir, relCover);
+                await fs.writeFile(absPath, buffer);
+                coverImage = relCover;
+            }
+            const next = {
+                ...meta,
+                id: safeId,
+                coverImage,
+                coverUpdatedAt: compactStamp(),
+                updatedAt: stamp,
             };
             await fs.writeJson(metaPath, next, { spaces: 2 });
             return this.summarizeBook(safeId);

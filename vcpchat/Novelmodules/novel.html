@@ -50,6 +50,10 @@
                     </div>
                 </div>
                 <div class="toolbar-group">
+                    <div id="shelf-mode-switch" class="chip-group shelf-mode-switch" role="tablist" aria-label="书架陈列形态">
+                        <button class="filter-chip active" type="button" data-shelf-mode="cabinet" title="宋式竹轩立柜：3D 线装典籍竖立书架">立体书架</button>
+                        <button class="filter-chip" type="button" data-shelf-mode="desk" title="古代文房长案：竹简书卷错落堆放桌案">竹简书桌</button>
+                    </div>
                     <button id="create-sample-book-btn" class="btn secondary" type="button" title="创建一套含分支时间线与完整得失档案的示范藏书">生成示范藏书</button>
                     <button id="open-new-book-btn" class="btn primary" type="button">+ 新建作品</button>
                 </div>
@@ -113,10 +117,30 @@
                     <div class="cabinet-lintel" aria-hidden="true">
                         <span class="lintel-beam"></span>
                         <div class="lintel-plaque">
-                            <span class="plaque-title">竹轩藏书阁</span>
+                            <span id="cabinet-plaque-title" class="plaque-title">竹轩藏书阁</span>
                             <span class="plaque-seal">惊鸿</span>
                         </div>
                         <span class="lintel-beam"></span>
+                    </div>
+
+                    <!-- 古代书桌模式专属文房案几装饰（端砚、笔搁狼毫、白瓷笔洗） -->
+                    <div class="desk-scholar-decor" aria-hidden="true">
+                        <svg viewBox="0 0 280 78" fill="none">
+                            <!-- 端砚与墨锭 -->
+                            <rect x="18" y="28" width="68" height="40" rx="8" fill="#23282b" stroke="#5b666d" stroke-width="1.2"/>
+                            <ellipse cx="48" cy="48" rx="18" ry="11" fill="#131618"/>
+                            <rect x="66" y="34" width="12" height="26" rx="2" fill="#1a1c1e" stroke="#6c5d46" stroke-width="0.8"/>
+                            <!-- 山形白玉笔架与两支毛笔 -->
+                            <path d="M108 58 L118 42 L128 52 L138 38 L148 52 L158 43 L168 58 Z" fill="#d9e4dd" stroke="#9ab0a4" stroke-width="1"/>
+                            <line x1="102" y1="45" x2="192" y2="39" stroke="#6e4b30" stroke-width="3.2" stroke-linecap="round"/>
+                            <path d="M192 39 Q204 37 210 38 Q203 42 192 41 Z" fill="#f3ebd8"/>
+                            <line x1="108" y1="53" x2="184" y2="48" stroke="#3c2b20" stroke-width="2.6" stroke-linecap="round"/>
+                            <path d="M184 48 Q195 46 200 47 Q194 51 184 50 Z" fill="#ebe2ce"/>
+                            <!-- 天青釉小笔洗与红泥印章 -->
+                            <ellipse cx="236" cy="50" rx="22" ry="14" fill="#6f958a" stroke="#c3dad2" stroke-width="1"/>
+                            <ellipse cx="236" cy="47" rx="15" ry="8" fill="#46655c"/>
+                            <rect x="244" y="20" width="16" height="16" rx="2" fill="#8b342e" stroke="#d3bd8e" stroke-width="1"/>
+                        </svg>
                     </div>
 
                     <div id="bookshelf-grid" class="bookshelf-grid"></div>
@@ -137,13 +161,16 @@
         <section id="view-workspace" class="view-section" hidden aria-label="小说仓库详情">
             <!-- 子视图 A：目录大纲 + 阅读/编辑 -->
             <div id="subview-files" class="subview active">
-                <aside class="repo-sidebar panel">
+                <aside id="repo-sidebar" class="repo-sidebar panel">
                     <div class="repo-sidebar-head">
                         <div class="repo-book-brief">
                             <div id="ws-book-title" class="ws-book-title">《书名》</div>
                             <div id="ws-book-meta" class="ws-book-meta">连载中 · 0 字</div>
                         </div>
-                        <button id="edit-book-meta-btn" class="icon-btn small" type="button" title="修改封面与简介" aria-label="修改书籍信息">✎</button>
+                        <div class="sidebar-head-actions">
+                            <button id="edit-book-meta-btn" class="icon-btn small" type="button" title="修改封面与简介" aria-label="修改书籍信息">✎</button>
+                            <button id="toggle-sidebar-btn" class="icon-btn small" type="button" title="收起左侧目录" aria-label="收起左侧目录">«</button>
+                        </div>
                     </div>
 
                     <div class="quick-create-bar">
@@ -152,7 +179,18 @@
                     </div>
 
                     <div class="outline-search-wrap">
-                        <input id="outline-search" class="search-input compact" type="search" placeholder="过滤目录大纲..." autocomplete="off" aria-label="过滤目录大纲">
+                        <div class="outline-search-row">
+                            <input id="outline-search" class="search-input compact" type="text" placeholder="搜索目录、分卷或章节..." autocomplete="off" aria-label="搜索书库内容">
+                            <button id="outline-search-clear" class="outline-clear-btn" type="button" hidden title="清空搜索" aria-label="清空搜索">✕</button>
+                            <button id="outline-search-mode" class="outline-mode-btn" type="button" data-search-mode="outline" title="切换为全书正文关键词检索">全文</button>
+                        </div>
+                        <div class="outline-controls-row">
+                            <span id="outline-volume-hint" class="outline-volume-hint">大目录与分卷可点击收起</span>
+                            <div class="outline-fold-ops">
+                                <button id="outline-collapse-all-btn" class="outline-mini-op" type="button" title="收起全部大目录与分卷">全收</button>
+                                <button id="outline-expand-all-btn" class="outline-mini-op" type="button" title="展开全部大目录与分卷">全展</button>
+                            </div>
+                        </div>
                     </div>
 
                     <div id="repo-outline-tree" class="outline-tree" role="tree" aria-label="小说仓库目录大纲"></div>
@@ -161,6 +199,7 @@
                 <div class="repo-editor-pane panel">
                     <div class="editor-topbar">
                         <div class="editor-file-info">
+                            <button id="expand-sidebar-btn" class="btn mini expand-sidebar-btn" type="button" hidden title="展开左侧目录大纲">» 目录</button>
                             <span id="current-file-path" class="file-path-pill">请选择左侧目录文件</span>
                             <span id="file-dirty-badge" class="dirty-badge" hidden>未保存</span>
                             <span id="file-readonly-badge" class="readonly-badge" hidden>历史快照（只读）</span>
@@ -269,6 +308,7 @@
                         <span id="tl-zoom-label" class="zoom-label">100%</span>
                         <button id="tl-zoom-in" class="icon-btn small" type="button" title="放大">＋</button>
                         <button id="tl-fit-btn" class="btn mini" type="button">重置视野</button>
+                        <button id="tl-undo-btn" class="btn mini" type="button" disabled title="撤回上一步时间线改动（如误删或误改节点）">↩ 撤回</button>
                         <button id="tl-save-btn" class="btn primary" type="button" disabled>保存时间线</button>
                     </div>
                 </div>
@@ -289,6 +329,7 @@
                             <button id="tl-drawer-close" class="icon-btn small" type="button" aria-label="关闭详情">✕</button>
                         </div>
                         <form id="tl-node-form" class="drawer-form">
+                            <div class="drawer-fields">
                             <div class="form-row">
                                 <label>事件标题 <input id="tln-title" type="text" required></label>
                             </div>
@@ -335,10 +376,17 @@
                                     <textarea id="tln-outcome" rows="2" placeholder="引发了什么后果或埋下什么伏笔？"></textarea>
                                 </label>
                             </div>
-                            <div class="drawer-actions">
-                                <button id="tln-extend-btn" class="btn secondary" type="button">+ 顺延下一节点</button>
-                                <button id="tln-fork-btn" class="btn secondary" type="button">⑂ 从此处拉分支</button>
-                                <button id="tln-apply-btn" class="btn primary" type="submit">更新节点</button>
+                            </div>
+                            <div class="drawer-sticky-footer">
+                                <div class="drawer-actions">
+                                    <button id="tln-extend-btn" class="btn secondary" type="button">+ 顺延下一节点</button>
+                                    <button id="tln-fork-btn" class="btn secondary" type="button">⑂ 从此处拉分支</button>
+                                    <button id="tln-apply-btn" class="btn primary" type="submit">更新节点</button>
+                                </div>
+                                <div class="drawer-danger-row">
+                                    <span class="drawer-danger-tip">删除后，下级子节点将自动接回前驱节点</span>
+                                    <button id="tln-delete-btn" class="btn danger mini" type="button">🗑 删除节点</button>
+                                </div>
                             </div>
                         </form>
                     </aside>
@@ -364,14 +412,18 @@
         </section>
     </main>
 
-    <!-- 通用翻页入库过渡浮层 -->
+    <!-- 通用全屏展页入库过渡浮层 -->
     <div id="book-open-overlay" class="book-open-overlay" hidden aria-hidden="true">
         <div id="opening-book-stage" class="opening-book-stage">
+            <div class="opening-book-pages">
+                <div class="opening-pages-inner">
+                    <span id="opening-pages-caption" class="opening-pages-caption">展卷入库…</span>
+                </div>
+            </div>
             <div class="opening-book-cover">
                 <span id="opening-book-title"></span>
                 <span id="opening-book-genre" class="opening-book-genre"></span>
             </div>
-            <div class="opening-book-pages"></div>
         </div>
     </div>
 
@@ -396,7 +448,7 @@
                             <option value="其他">其他</option>
                         </select>
                     </label>
-                    <label>封面装帧色系
+                    <label>封面装帧色系（默认封皮 / 竹简丝绦色调）
                         <select id="nb-theme">
                             <option value="xianxia">翠微竹青（竹林青缥）</option>
                             <option value="ink">月白素笺（竹轩白绫）</option>
@@ -405,6 +457,17 @@
                             <option value="history">沉檀朱墨（沉香绛褐）</option>
                         </select>
                     </label>
+                </div>
+                <div class="cover-picker-box">
+                    <div id="nb-cover-preview" class="cover-preview-thumb">默认古风封皮</div>
+                    <div class="cover-picker-ops">
+                        <div class="cover-picker-title">自定义书籍封面（可选，不传则直接用默认封面）</div>
+                        <div class="cover-picker-btns">
+                            <input id="nb-cover-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                            <button id="nb-cover-upload-btn" class="btn secondary mini" type="button">上传封面图</button>
+                            <button id="nb-cover-reset-btn" class="btn mini" type="button" hidden>恢复默认封面</button>
+                        </div>
+                    </div>
                 </div>
                 <label>作者署名
                     <input id="nb-author" type="text" value="作者">
@@ -451,7 +514,13 @@
             </div>
             <form id="form-new-chap" class="modal-form">
                 <label>章节标题 <input id="nch-title" type="text" required placeholder="例如：风雪夜归人"></label>
-                <label>指定章号（留空则自动顺延） <input id="nch-no" type="number" min="1" placeholder="自动递增"></label>
+                <div class="form-grid-2">
+                    <label>所属分卷（可选，支持直接填新卷名）
+                        <input id="nch-volume" type="text" list="nch-volume-list" placeholder="如：第一卷_青崖潜龙">
+                        <datalist id="nch-volume-list"></datalist>
+                    </label>
+                    <label>指定章号（留空则自动顺延） <input id="nch-no" type="number" min="1" placeholder="自动递增"></label>
+                </div>
                 <div class="modal-foot">
                     <button class="btn secondary" type="button" data-close-modal>取消</button>
                     <button class="btn primary" type="submit">创建章节并打开</button>
@@ -472,7 +541,7 @@
                     <label>题材类型 <input id="em-genre" type="text"></label>
                     <label>状态 <input id="em-status" type="text"></label>
                 </div>
-                <label>封面装帧色系
+                <label>封面装帧色系（默认封皮 / 竹简丝绦色调）
                     <select id="em-theme">
                         <option value="xianxia">翠微竹青（竹林青缥）</option>
                         <option value="ink">月白素笺（竹轩白绫）</option>
@@ -481,6 +550,17 @@
                         <option value="history">沉檀朱墨（沉香绛褐）</option>
                     </select>
                 </label>
+                <div class="cover-picker-box">
+                    <div id="em-cover-preview" class="cover-preview-thumb">默认古风封皮</div>
+                    <div class="cover-picker-ops">
+                        <div class="cover-picker-title">自定义书籍封面（PNG/JPG/WEBP，随时可恢复默认）</div>
+                        <div class="cover-picker-btns">
+                            <input id="em-cover-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+                            <button id="em-cover-upload-btn" class="btn secondary mini" type="button">更换封面图</button>
+                            <button id="em-cover-reset-btn" class="btn mini" type="button" hidden>恢复默认封面</button>
+                        </div>
+                    </div>
+                </div>
                 <label>简介 <textarea id="em-summary" rows="3"></textarea></label>
                 <div class="modal-foot">
                     <button class="btn secondary" type="button" data-close-modal>取消</button>

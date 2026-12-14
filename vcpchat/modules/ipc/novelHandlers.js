@@ -16,10 +16,12 @@ const CHANNELS = [
     'novel:get-workspace',
     'novel:read-file',
     'novel:save-file',
+    'novel:search-book',
     'novel:save-timeline',
     'novel:create-character',
     'novel:create-chapter',
     'novel:update-book-meta',
+    'novel:set-book-cover',
     'novel:list-edit-logs',
     'novel:mark-edit-logs',
     'novel:list-agents',
@@ -87,10 +89,12 @@ function initialize(options = {}) {
     ipcMain.handle('novel:get-workspace', wrap((bookId) => serviceRef.getBookWorkspace(bookId)));
     ipcMain.handle('novel:read-file', wrap((bookId, relPath) => serviceRef.readBookFile(bookId, relPath)));
     ipcMain.handle('novel:save-file', wrap((bookId, relPath, content, opts) => serviceRef.saveBookFile(bookId, relPath, content, opts)));
+    ipcMain.handle('novel:search-book', wrap((bookId, query, opts) => serviceRef.searchBookContent(bookId, query, opts)));
     ipcMain.handle('novel:save-timeline', wrap((bookId, timelineData, summary) => serviceRef.saveTimeline(bookId, timelineData, summary)));
     ipcMain.handle('novel:create-character', wrap((bookId, payload) => serviceRef.createCharacter(bookId, payload)));
     ipcMain.handle('novel:create-chapter', wrap((bookId, payload) => serviceRef.createChapter(bookId, payload)));
     ipcMain.handle('novel:update-book-meta', wrap((bookId, patch) => serviceRef.updateBookMeta(bookId, patch)));
+    ipcMain.handle('novel:set-book-cover', wrap((bookId, payload) => serviceRef.setBookCover(bookId, payload)));
     ipcMain.handle('novel:list-edit-logs', wrap((bookId) => serviceRef.listEditLogs(bookId)));
     ipcMain.handle('novel:mark-edit-logs', wrap((bookId, logIds, synced, note) => serviceRef.markEditLogsStatus(bookId, logIds, synced, note)));
 
