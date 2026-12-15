@@ -2218,14 +2218,37 @@ body.novel-theme-paper .preview-mark-after {
     background: var(--nv-panel-solid);
     border: 1.5px solid var(--node-color, var(--nv-accent));
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
-    cursor: pointer;
+    cursor: grab;
     transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
     user-select: none;
+    z-index: 2;
 }
 
 .tl-node:hover {
     transform: translateY(-2px);
     box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    z-index: 6;
+}
+
+.tl-node.dragging {
+    cursor: grabbing;
+    transition: none;
+    transform: scale(1.02);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.48), 0 0 0 2px var(--node-color, var(--nv-accent));
+    z-index: 30;
+}
+
+.tl-edge-group {
+    transition: opacity 0.16s ease;
+}
+
+.tl-edge-group.dimmed {
+    opacity: 0.22;
+}
+
+.tl-edge-group.highlighted .tl-edge-line {
+    stroke-width: 3.4px;
+    stroke-opacity: 1;
 }
 
 .tl-node.selected {

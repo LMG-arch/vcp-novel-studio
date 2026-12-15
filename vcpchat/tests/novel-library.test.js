@@ -481,13 +481,22 @@ test('NovelLibraryService 自动兼容 mainAxis/darkLines/futureAnchors 等异�
         assert.equal(fut.isMajor, true);
         assert.equal(fut.parentId, 'ch02_04');
 
-        // 通用 { events: [...] } 兜底转换测试
+        // 通用 { events: [...] } 兜底转换与手动拖拽坐标 (x, y) 持久化测试
         const genericTl = normalizeTimelineData({
-            events: [{ id: 'e1', year: 2026, title: '星门重启', characters: ['周航'] }],
+            events: [{ id: 'e1', year: 2026, title: '星门重启', characters: ['周航'], x: 340, y: 185 }],
         }, '星海档案');
         assert.equal(genericTl.nodes.length, 1);
         assert.equal(genericTl.nodes[0].title, '星门重启');
         assert.equal(genericTl.nodes[0].timeLabel, '2026年');
+        assert.equal(genericTl.nodes[0].x, 340);
+        assert.equal(genericTl.nodes[0].y, 185);
+
+        const posTarget = ws.timeline.nodes[0];
+        posTarget.x = 512;
+        posTarget.y = 268;
+        const savedPos = await svc.saveTimeline('长夜编年史测试', ws.timeline, '手动调整节点位置');
+        assert.equal(savedPos.timeline.nodes.find(n => n.id === posTarget.id).x, 512);
+        assert.equal(savedPos.timeline.nodes.find(n => n.id === posTarget.id).y, 268);
     } finally {
         fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

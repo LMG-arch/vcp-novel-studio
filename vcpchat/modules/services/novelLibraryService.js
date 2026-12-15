@@ -651,6 +651,10 @@ function convertStructuredTimelineFromRaw(data, bookTitle) {
             chapterRef: String(item.chapterRef || formatChapterRefLabel(item.chapter) || typeStr || ''),
             updatedAt: String(item.updatedAt || data?.meta?.version || nowStamp()),
         };
+        if (Number.isFinite(Number(item.x)) && Number.isFinite(Number(item.y))) {
+            node.x = Math.round(Number(item.x));
+            node.y = Math.round(Number(item.y));
+        }
         mainAxisNodes.push(node);
         rawNodes.push(node);
         prevMainId = id;
@@ -780,22 +784,29 @@ function normalizeTimelineData(raw, bookTitle = '未命名作品') {
         ];
     const validBranchIds = new Set(branches.map(b => b.id));
     const rawNodes = Array.isArray(data.nodes)
-        ? data.nodes.map((n, idx) => ({
-            id: String(n.id || `node-${idx + 1}`),
-            title: String(n.title || n.label || '未命名事件'),
-            timeLabel: String(n.timeLabel || formatYearDateLabel(n.year, n.date, `节点 ${idx + 1}`)),
-            location: String(n.location || ''),
-            branchId: validBranchIds.has(String(n.branchId || '')) ? String(n.branchId) : branches[0].id,
-            parentId: n.parentId ? String(n.parentId) : null,
-            mergeToId: n.mergeToId ? String(n.mergeToId) : null,
-            isMajor: Boolean(n.isMajor),
-            characters: Array.isArray(n.characters) ? n.characters.map(c => String(c).trim()).filter(Boolean) : [],
-            cause: String(n.cause || ''),
-            description: String(n.description || ''),
-            outcome: String(n.outcome || ''),
-            chapterRef: String(n.chapterRef || ''),
-            updatedAt: String(n.updatedAt || nowStamp()),
-        }))
+        ? data.nodes.map((n, idx) => {
+            const item = {
+                id: String(n.id || `node-${idx + 1}`),
+                title: String(n.title || n.label || '未命名事件'),
+                timeLabel: String(n.timeLabel || formatYearDateLabel(n.year, n.date, `节点 ${idx + 1}`)),
+                location: String(n.location || ''),
+                branchId: validBranchIds.has(String(n.branchId || '')) ? String(n.branchId) : branches[0].id,
+                parentId: n.parentId ? String(n.parentId) : null,
+                mergeToId: n.mergeToId ? String(n.mergeToId) : null,
+                isMajor: Boolean(n.isMajor),
+                characters: Array.isArray(n.characters) ? n.characters.map(c => String(c).trim()).filter(Boolean) : [],
+                cause: String(n.cause || ''),
+                description: String(n.description || ''),
+                outcome: String(n.outcome || ''),
+                chapterRef: String(n.chapterRef || ''),
+                updatedAt: String(n.updatedAt || nowStamp()),
+            };
+            if (Number.isFinite(Number(n.x)) && Number.isFinite(Number(n.y))) {
+                item.x = Math.round(Number(n.x));
+                item.y = Math.round(Number(n.y));
+            }
+            return item;
+        })
         : [];
     const validNodeIds = new Set(rawNodes.map(n => n.id));
     const nodes = rawNodes.map(n => ({

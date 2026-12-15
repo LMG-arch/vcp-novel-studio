@@ -1870,9 +1870,18 @@ function computeTimelineLayout(timeline) {
     const positions = new Map();
     const colNextInMain = new Map();
 
-    // 若同父多子节点位于同一分支，依次偏移行号防止重叠
     const sorted = [...nodes].sort((a, b) => getDepth(a) - getDepth(b));
     for (const node of sorted) {
+        const hasManualPos = Number.isFinite(Number(node.x)) && Number.isFinite(Number(node.y));
+        if (hasManualPos) {
+            positions.set(node.id, {
+                x: Math.round(Number(node.x)),
+                y: Math.round(Number(node.y)),
+                width: 228,
+                height: 148,
+            });
+            continue;
+        }
         const col = getDepth(node);
         let lane = branchLane.has(node.branchId) ? branchLane.get(node.branchId) : 0;
         if (lane === 0 && !node.parentId && col === 0 && colNextInMain.has(0)) {
@@ -1885,20 +1894,360 @@ function computeTimelineLayout(timeline) {
         colNextInMain.set(col, lane + 1);
 
         positions.set(node.id, {
-            x: 70 + col * 288,
-            y: 72 + lane * 168,
+            x: 70 + col * 304,
+            y: 72 + lane * 204,
             width: 228,
-            height: 126,
+            height: 148,
         });
     }
     return positions;
+}
+
+function pointsToRoundedOrthogonalD(rawPoints, radius = 8) {
+    if (!rawPoints || rawPoints.length < 2) return '';
+    // 先清理重复点与严格共线点，确保每个拐角都是干净的 90° 横/竖转折
+    const cleaned = [];
+    for (const pt of rawPoints) {
+        const x = Math.round(pt[0]);
+        const y = Math.round(pt[1]);
+        const last = cleaned[cleaned.length - 1];
+        if (last && last[0] === x && last[1] === y) continue;
+        if (cleaned.length >= 2) {
+            const p2 = cleaned[cleaned.length - 2];
+            const p1 = cleaned[cleaned.length - 1];
+            const sameX = p2[0] === p1[0] && p1[0] === x;
+            const sameY = p2[1] === p1[1] && p1[1] === y;
+            if (sameX || sameY) {
+                p1[0] = x;
+                p1[1] = y;
+                continue;
+            }
+        }
+        cleaned.push([x, y]);
+    }
+    if (cleaned.length < 2) return '';
+
+    const parts = [`M ${cleaned[0][0]} ${cleaned[0][1]}`];
+    for (let i = 1; i < cleaned.length - 1; i++) {
+        const prev = cleaned[i - 1];
+        const curr = cleaned[i];
+        const next = cleaned[i + 1];
+        const dx1 = curr[0] - prev[0];
+        const dy1 = curr[1] - prev[1];
+        const dx2 = next[0] - curr[0];
+        const dy2 = next[1] - curr[1];
+        const len1 = Math.hypot(dx1, dy1);
+        const len2 = Math.hypot(dx2, dy2);
+        const r = Math.max(0, Math.min(radius, len1 * 0.45, len2 * 0.45));
+        if (r < 1) {
+            parts.push(`L ${curr[0]} ${curr[1]}`);
+            continue;
+        }
+        const inX = curr[0] - Math.sign(dx1) * r;
+        const inY = curr[1] - Math.sign(dy1) * r;
+        const outX = curr[0] + Math.sign(dx2) * r;
+        const outY = curr[1] + Math.sign(dy2) * r;
+        parts.push(`L ${inX.toFixed(1)} ${inY.toFixed(1)}`);
+        parts.push(`Q ${curr[0]} ${curr[1]} ${outX.toFixed(1)} ${outY.toFixed(1)}`);
+    }
+    const end = cleaned[cleaned.length - 1];
+    parts.push(`L ${end[0]} ${end[1]}`);
+    return parts.join(' ');
+}
+
+function intervalHitsObstacleY(y, xMin, xMax, boxes, ignoreIds) {
+    for (const b of boxes) {
+        if (ignoreIds.has(b.id)) continue;
+        if (b.x + b.width < xMin || b.x > xMax) continue;
+        if (y >= b.y - 12 && y <= b.y + b.height + 12) return true;
+    }
+    return false;
+}
+
+function hasBlockingBoxBetween(x1, x2, yLow, yHigh, boxes, ignoreIds) {
+    const minX = Math.min(x1, x2);
+    const maxX = Math.max(x1, x2);
+    for (const b of boxes) {
+        if (ignoreIds.has(b.id)) continue;
+        if (b.x + b.width <= minX + 4 || b.x >= maxX - 4) continue;
+        if (b.y <= yHigh + 8 && b.y + b.height >= yLow - 8) return true;
+    }
+    return false;
+}
+
+function pickClearCorridorY(xMin, xMax, preferY, preferDown, boxes, ignoreIds, trackIdx = 0) {
+    const trackGap = 11;
+    const step = 14;
+    const offsets = [];
+    for (let k = 0; k <= 40; k++) {
+        if (k === 0) offsets.push(0);
+        else {
+            offsets.push(preferDown ? k * step : -k * step);
+            offsets.push(preferDown ? -k * step : k * step);
+        }
+    }
+    for (const off of offsets) {
+        const candidate = Math.round(preferY + off + (preferDown ? trackIdx * trackGap : -trackIdx * trackGap));
+        if (candidate < 22) continue;
+        if (!intervalHitsObstacleY(candidate, xMin, xMax, boxes, ignoreIds)) {
+            return candidate;
+        }
+    }
+    let maxBottom = 260;
+    for (const b of boxes) maxBottom = Math.max(maxBottom, b.y + b.height);
+    return Math.round(maxBottom + 24 + trackIdx * trackGap);
+}
+
+function computeOrthogonalEdgeWaypoints(fromBox, toBox, boxes, edgeMeta) {
+    const outPortY = Math.round(fromBox.y + fromBox.height * 0.5 + (edgeMeta.outPortOffset || 0));
+    const inPortY = Math.round(toBox.y + toBox.height * 0.5 + (edgeMeta.inPortOffset || 0));
+    const startX = Math.round(fromBox.x + fromBox.width);
+    const arrowTipX = Math.round(toBox.x - 1);
+    const lineEndX = arrowTipX - 6;
+
+    const ignoreIds = new Set([fromBox.id, toBox.id]);
+    const dx = lineEndX - startX;
+    const yMin = Math.min(outPortY, inPortY);
+    const yMax = Math.max(outPortY, inPortY);
+    const blockedStraight = hasBlockingBoxBetween(startX, lineEndX, yMin, yMax, boxes, ignoreIds);
+
+    // 情况1：前向且中间无卡片阻挡 -> 直接水平线或经典三段直角折线（横 -> 竖 -> 横）
+    if (dx >= 26 && !blockedStraight) {
+        if (Math.abs(outPortY - inPortY) <= 2) {
+            return {
+                points: [[startX, outPortY], [lineEndX, outPortY]],
+                startPoint: [startX, outPortY],
+                arrowTip: [arrowTipX, outPortY],
+                isDetour: false,
+            };
+        }
+        const turnX = Math.round(startX + Math.max(18, Math.min(dx - 18, dx * 0.5 + (edgeMeta.midShift || 0))));
+        return {
+            points: [[startX, outPortY], [turnX, outPortY], [turnX, inPortY], [lineEndX, inPortY]],
+            startPoint: [startX, outPortY],
+            arrowTip: [arrowTipX, inPortY],
+            isDetour: false,
+        };
+    }
+
+    // 情况2：跨越多张卡片或逆向/错叠连接 -> 横平竖直绕行无遮挡水平走廊（横 -> 竖 -> 横走廊 -> 竖 -> 横）
+    const exitX = Math.round(startX + 20 + (edgeMeta.outSlot || 0) * 9);
+    const enterX = Math.round(lineEndX - 20 - (edgeMeta.inSlot || 0) * 9);
+    const spanMinX = Math.min(exitX, enterX) - 10;
+    const spanMaxX = Math.max(exitX, enterX) + 10;
+
+    // 若起止卡在 X 上近邻/错叠且上下之间存在充裕竖向夹层，优先走两卡中间夹层水平通道，利落不擦边
+    const upperBottom = Math.min(fromBox.y + fromBox.height, toBox.y + toBox.height);
+    const lowerTop = Math.max(fromBox.y, toBox.y);
+    const hasMidGap = lowerTop - upperBottom >= 24;
+    const preferDown = hasMidGap ? false : fromBox.y >= toBox.y;
+    const anchorY = hasMidGap
+        ? Math.round((upperBottom + lowerTop) * 0.5)
+        : (preferDown
+            ? Math.max(fromBox.y + fromBox.height, toBox.y + toBox.height) + 22
+            : Math.min(fromBox.y, toBox.y) - 24);
+    const corridorY = pickClearCorridorY(
+        spanMinX,
+        spanMaxX,
+        anchorY,
+        hasMidGap ? true : preferDown,
+        boxes,
+        ignoreIds,
+        edgeMeta.corridorTrack || 0
+    );
+
+    return {
+        points: [
+            [startX, outPortY],
+            [exitX, outPortY],
+            [exitX, corridorY],
+            [enterX, corridorY],
+            [enterX, inPortY],
+            [lineEndX, inPortY],
+        ],
+        startPoint: [startX, outPortY],
+        arrowTip: [arrowTipX, inPortY],
+        isDetour: true,
+    };
+}
+
+function getVisibleTimelineNodes(tl) {
+    if (!tl) return [];
+    return (tl.nodes || []).filter(n => {
+        if (state.tlBranchFilter !== 'all' && n.branchId !== state.tlBranchFilter) return false;
+        if (state.tlMajorOnly && !n.isMajor) return false;
+        return true;
+    });
+}
+
+function syncTimelineEdgeHighlight(focusNodeId = null, focusEdgeEl = null) {
+    const targetId = focusNodeId || state.tlSelectedId || null;
+    const groups = document.querySelectorAll('#tl-edges .tl-edge-group');
+    groups.forEach(g => {
+        if (focusEdgeEl) {
+            const isSelf = g === focusEdgeEl;
+            g.classList.toggle('highlighted', isSelf);
+            g.classList.toggle('dimmed', !isSelf);
+            return;
+        }
+        if (!targetId) {
+            g.classList.remove('highlighted', 'dimmed');
+            return;
+        }
+        const hit = g.dataset.fromId === targetId || g.dataset.toId === targetId;
+        g.classList.toggle('highlighted', hit);
+        g.classList.toggle('dimmed', !hit);
+    });
+}
+
+function renderTimelineEdgesOnly() {
+    const tl = state.timeline;
+    const edgesEl = $('tl-edges');
+    const positions = state.tlNodePositions;
+    if (!tl || !edgesEl || !positions) return;
+
+    const branchColor = new Map(tl.branches.map(b => [b.id, b.color || '#d8b473']));
+    const visibleNodes = getVisibleTimelineNodes(tl);
+    const visibleIds = new Set(visibleNodes.map(n => n.id));
+    const boxes = [];
+    for (const node of visibleNodes) {
+        const p = positions.get(node.id);
+        if (p) boxes.push({ id: node.id, ...p });
+    }
+
+    let maxX = 960;
+    let maxY = 580;
+    boxes.forEach(p => {
+        maxX = Math.max(maxX, p.x + p.width + 260);
+        maxY = Math.max(maxY, p.y + p.height + 280);
+    });
+
+    const rawEdges = [];
+    for (const node of visibleNodes) {
+        const to = positions.get(node.id);
+        if (!to) continue;
+        const color = branchColor.get(node.branchId) || '#d8b473';
+        if (node.parentId && visibleIds.has(node.parentId)) {
+            const from = positions.get(node.parentId);
+            if (from) {
+                rawEdges.push({
+                    kind: 'parent',
+                    fromId: node.parentId,
+                    toId: node.id,
+                    fromBox: { id: node.parentId, ...from },
+                    toBox: { id: node.id, ...to },
+                    color,
+                    isMajor: Boolean(node.isMajor),
+                });
+            }
+        }
+        if (node.mergeToId && visibleIds.has(node.mergeToId)) {
+            const target = positions.get(node.mergeToId);
+            if (target) {
+                rawEdges.push({
+                    kind: 'merge',
+                    fromId: node.id,
+                    toId: node.mergeToId,
+                    fromBox: { id: node.id, ...to },
+                    toBox: { id: node.mergeToId, ...target },
+                    color,
+                    isMajor: false,
+                });
+            }
+        }
+    }
+
+    // 同入点/同出点自动分配微错位端口和走廊序号，保证多条线并列时互不覆盖
+    const outGroups = new Map();
+    const inGroups = new Map();
+    rawEdges.forEach((e, idx) => {
+        if (!outGroups.has(e.fromId)) outGroups.set(e.fromId, []);
+        outGroups.get(e.fromId).push(idx);
+        if (!inGroups.has(e.toId)) inGroups.set(e.toId, []);
+        inGroups.get(e.toId).push(idx);
+    });
+
+    edgesEl.innerHTML = '';
+    let detourCounter = 0;
+
+    rawEdges.forEach((edge, idx) => {
+        const outList = outGroups.get(edge.fromId) || [idx];
+        const inList = inGroups.get(edge.toId) || [idx];
+        const outPos = outList.indexOf(idx);
+        const inPos = inList.indexOf(idx);
+        const outPortOffset = outList.length > 1 ? (outPos - (outList.length - 1) / 2) * 12 : 0;
+        const inPortOffset = inList.length > 1 ? (inPos - (inList.length - 1) / 2) * 12 : 0;
+
+        const routed = computeOrthogonalEdgeWaypoints(edge.fromBox, edge.toBox, boxes, {
+            outPortOffset,
+            inPortOffset,
+            outSlot: outPos,
+            inSlot: inPos,
+            midShift: (outPos - (outList.length - 1) / 2) * 8,
+            corridorTrack: detourCounter,
+        });
+        if (routed.isDetour) {
+            detourCounter += 1;
+            for (const p of routed.points) {
+                maxX = Math.max(maxX, p[0] + 120);
+                maxY = Math.max(maxY, p[1] + 120);
+            }
+        }
+
+        const d = pointsToRoundedOrthogonalD(routed.points, 8);
+        if (!d) return;
+
+        const ns = 'http://www.w3.org/2000/svg';
+        const g = document.createElementNS(ns, 'g');
+        g.setAttribute('class', 'tl-edge-group');
+        g.dataset.fromId = edge.fromId;
+        g.dataset.toId = edge.toId;
+
+        const hitPath = document.createElementNS(ns, 'path');
+        hitPath.setAttribute('d', d);
+        hitPath.setAttribute('fill', 'none');
+        hitPath.setAttribute('stroke', 'transparent');
+        hitPath.setAttribute('stroke-width', '12');
+        hitPath.style.pointerEvents = 'stroke';
+
+        const visiblePath = document.createElementNS(ns, 'path');
+        visiblePath.setAttribute('class', 'tl-edge-line');
+        visiblePath.setAttribute('d', d);
+        visiblePath.setAttribute('fill', 'none');
+        visiblePath.setAttribute('stroke', edge.color);
+        visiblePath.setAttribute('stroke-width', edge.kind === 'parent' && edge.isMajor ? '2.6' : '2');
+        visiblePath.setAttribute('stroke-opacity', edge.kind === 'merge' ? '0.84' : '0.88');
+        visiblePath.setAttribute('stroke-linejoin', 'round');
+        visiblePath.setAttribute('stroke-linecap', 'round');
+        if (edge.kind === 'merge') visiblePath.setAttribute('stroke-dasharray', '7 5');
+
+        const startDot = document.createElementNS(ns, 'circle');
+        startDot.setAttribute('cx', String(routed.startPoint[0]));
+        startDot.setAttribute('cy', String(routed.startPoint[1]));
+        startDot.setAttribute('r', '3.2');
+        startDot.setAttribute('fill', edge.color);
+
+        const [ax, ay] = routed.arrowTip;
+        const arrow = document.createElementNS(ns, 'polygon');
+        arrow.setAttribute('points', `${ax - 8},${ay - 4} ${ax},${ay} ${ax - 8},${ay + 4}`);
+        arrow.setAttribute('fill', edge.color);
+
+        g.addEventListener('mouseenter', () => syncTimelineEdgeHighlight(null, g));
+        g.addEventListener('mouseleave', () => syncTimelineEdgeHighlight());
+
+        g.append(hitPath, visiblePath, startDot, arrow);
+        edgesEl.appendChild(g);
+    });
+
+    edgesEl.setAttribute('width', String(maxX));
+    edgesEl.setAttribute('height', String(maxY));
+    syncTimelineEdgeHighlight();
 }
 
 function renderTimelineView() {
     const tl = state.timeline;
     if (!tl) return;
 
-    // 刷新下拉选项
     const branchSel = $('tl-branch-filter');
     const prevBranch = state.tlBranchFilter;
     branchSel.innerHTML = '<option value="all">全部分支</option>' +
@@ -1913,7 +2262,6 @@ function renderTimelineView() {
         Array.from(charSet).map(c => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
     charSel.value = charSet.has(prevChar) ? prevChar : 'all';
 
-    // 图例
     $('tl-legend').innerHTML = tl.branches.map(b =>
         `<span class="tl-legend-item"><i class="tl-legend-dot" style="background:${escapeHtml(b.color)}"></i>${escapeHtml(b.name)}</span>`
     ).join('');
@@ -1923,71 +2271,12 @@ function renderTimelineView() {
     state.tlNodePositions = positions;
 
     const nodesEl = $('tl-nodes');
-    const edgesEl = $('tl-edges');
     nodesEl.innerHTML = '';
-    edgesEl.innerHTML = '';
 
-    let maxX = 900;
-    let maxY = 520;
-    positions.forEach(p => {
-        maxX = Math.max(maxX, p.x + 360);
-        maxY = Math.max(maxY, p.y + 240);
-    });
-    edgesEl.setAttribute('width', String(maxX));
-    edgesEl.setAttribute('height', String(maxY));
+    const visibleNodes = getVisibleTimelineNodes(tl);
+    const cardMap = new Map();
 
-    const visibleNodes = tl.nodes.filter(n => {
-        if (state.tlBranchFilter !== 'all' && n.branchId !== state.tlBranchFilter) return false;
-        if (state.tlMajorOnly && !n.isMajor) return false;
-        return true;
-    });
-    const visibleIds = new Set(visibleNodes.map(n => n.id));
-
-    // 画线
-    for (const node of visibleNodes) {
-        const to = positions.get(node.id);
-        if (!to) continue;
-        const color = branchColor.get(node.branchId) || '#d8b473';
-
-        if (node.parentId && visibleIds.has(node.parentId)) {
-            const from = positions.get(node.parentId);
-            if (from) {
-                const x1 = from.x + from.width;
-                const y1 = from.y + 52;
-                const x2 = to.x;
-                const y2 = to.y + 52;
-                const mx = (x1 + x2) / 2;
-                const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                path.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
-                path.setAttribute('fill', 'none');
-                path.setAttribute('stroke', color);
-                path.setAttribute('stroke-width', node.isMajor ? '2.8' : '2');
-                path.setAttribute('stroke-opacity', '0.82');
-                edgesEl.appendChild(path);
-            }
-        }
-
-        if (node.mergeToId && visibleIds.has(node.mergeToId)) {
-            const target = positions.get(node.mergeToId);
-            if (target) {
-                const x1 = to.x + to.width;
-                const y1 = to.y + 52;
-                const x2 = target.x;
-                const y2 = target.y + 52;
-                const mx = (x1 + x2) / 2;
-                const mergePath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-                mergePath.setAttribute('d', `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`);
-                mergePath.setAttribute('fill', 'none');
-                mergePath.setAttribute('stroke', color);
-                mergePath.setAttribute('stroke-width', '2');
-                mergePath.setAttribute('stroke-dasharray', '6 4');
-                mergePath.setAttribute('stroke-opacity', '0.75');
-                edgesEl.appendChild(mergePath);
-            }
-        }
-    }
-
-    // 画节点
+    // 先渲染节点卡片，再测量实际宽高并绘制精确横平竖直正交连线
     for (const node of visibleNodes) {
         const pos = positions.get(node.id);
         if (!pos) continue;
@@ -2015,7 +2304,10 @@ function renderTimelineView() {
             </div>
         `;
 
+        card.addEventListener('mouseenter', () => syncTimelineEdgeHighlight(node.id));
+        card.addEventListener('mouseleave', () => syncTimelineEdgeHighlight());
         card.addEventListener('click', e => {
+            if (state.tlSuppressClickUntil && Date.now() < state.tlSuppressClickUntil) return;
             const actionBtn = e.target.closest('[data-tl-action]');
             if (actionBtn) {
                 e.stopPropagation();
@@ -2028,11 +2320,32 @@ function renderTimelineView() {
         });
 
         nodesEl.appendChild(card);
+        cardMap.set(node.id, card);
     }
 
+    for (const [id, card] of cardMap.entries()) {
+        const p = positions.get(id);
+        if (!p) continue;
+        if (card.offsetWidth > 0) p.width = card.offsetWidth;
+        if (card.offsetHeight > 0) p.height = card.offsetHeight;
+    }
+
+    renderTimelineEdgesOnly();
     applyTimelineTransform();
     updateTimelineEmptyState(tl.nodes.length, visibleNodes.length);
     updateTimelineToolbarState();
+}
+
+function relayoutTimelineNodes() {
+    if (!state.timeline?.nodes?.length) return;
+    pushTimelineUndoSnapshot();
+    state.timeline.nodes.forEach(n => {
+        delete n.x;
+        delete n.y;
+    });
+    state.tlDirty = true;
+    renderTimelineView();
+    toast('已清除手动坐标，按分支轨道重新整齐排布');
 }
 
 function updateTimelineEmptyState(totalCount, visibleCount) {
@@ -2083,14 +2396,15 @@ function fitAllTimelineView() {
         maxY = Math.max(maxY, p.y + p.height);
     });
     if (!Number.isFinite(minX)) return;
-    const vw = Math.max(320, vp.clientWidth - 72);
-    const vh = Math.max(240, vp.clientHeight - 96);
+    const vw = Math.max(320, vp.clientWidth - 96);
+    const vh = Math.max(240, vp.clientHeight - 104);
     const contentW = Math.max(240, maxX - minX);
     const contentH = Math.max(160, maxY - minY);
-    const scale = Math.max(0.12, Math.min(1.05, +(Math.min(vw / contentW, vh / contentH)).toFixed(2)));
+    const rawRatio = Math.min(vw / contentW, vh / contentH);
+    const scale = Math.max(0.1, Math.min(1.05, Math.floor(rawRatio * 100) / 100));
     state.tlScale = scale;
-    state.tlPanX = Math.round(36 - minX * scale + Math.max(0, (vw - contentW * scale) / 2));
-    state.tlPanY = Math.round(52 - minY * scale + Math.max(0, (vh - contentH * scale) / 2));
+    state.tlPanX = Math.round(48 - minX * scale + Math.max(0, (vw - contentW * scale) / 2));
+    state.tlPanY = Math.round(56 - minY * scale + Math.max(0, (vh - contentH * scale) / 2));
     applyTimelineTransform();
 }
 
@@ -3501,6 +3815,7 @@ function bindEvents() {
     $('tl-zoom-out').addEventListener('click', () => { state.tlScale = Math.max(0.12, +(state.tlScale - 0.1).toFixed(2)); applyTimelineTransform(); });
     $('tl-fit-all-btn')?.addEventListener('click', fitAllTimelineView);
     $('tl-fit-btn').addEventListener('click', () => { state.tlScale = 1; state.tlPanX = 48; state.tlPanY = 64; applyTimelineTransform(); });
+    $('tl-relayout-btn')?.addEventListener('click', relayoutTimelineNodes);
     $('tl-empty-add-btn')?.addEventListener('click', () => addChildTimelineNode(null, state.timeline?.branches?.[0]?.id));
     $('tl-empty-reset-btn')?.addEventListener('click', () => {
         state.tlBranchFilter = 'all';
@@ -3514,20 +3829,76 @@ function bindEvents() {
     let panning = false;
     let startX = 0;
     let startY = 0;
+    let draggingNode = null;
+
     viewport.addEventListener('mousedown', e => {
-        if (e.target.closest('.tl-node, .tl-legend')) return;
+        if (e.button !== 0) return;
+        const nodeCard = e.target.closest('.tl-node');
+        if (nodeCard && !e.target.closest('[data-tl-action]')) {
+            const nodeId = nodeCard.dataset.nodeId;
+            const pos = state.tlNodePositions?.get(nodeId);
+            const nodeObj = state.timeline?.nodes?.find(n => n.id === nodeId);
+            if (pos && nodeObj) {
+                draggingNode = {
+                    nodeId,
+                    nodeObj,
+                    cardEl: nodeCard,
+                    startClientX: e.clientX,
+                    startClientY: e.clientY,
+                    origX: pos.x,
+                    origY: pos.y,
+                    active: false,
+                };
+            }
+            return;
+        }
+        if (e.target.closest('.tl-node, .tl-legend, .tl-empty-state')) return;
         panning = true;
         startX = e.clientX - state.tlPanX;
         startY = e.clientY - state.tlPanY;
         viewport.classList.add('panning');
     });
     window.addEventListener('mousemove', e => {
+        if (draggingNode) {
+            const dxPx = e.clientX - draggingNode.startClientX;
+            const dyPx = e.clientY - draggingNode.startClientY;
+            if (!draggingNode.active && Math.hypot(dxPx, dyPx) > 4) {
+                draggingNode.active = true;
+                pushTimelineUndoSnapshot();
+                draggingNode.cardEl.classList.add('dragging');
+            }
+            if (draggingNode.active) {
+                const scale = state.tlScale || 1;
+                const nextX = Math.max(24, Math.round(draggingNode.origX + dxPx / scale));
+                const nextY = Math.max(24, Math.round(draggingNode.origY + dyPx / scale));
+                const pos = state.tlNodePositions?.get(draggingNode.nodeId);
+                if (pos) {
+                    pos.x = nextX;
+                    pos.y = nextY;
+                }
+                draggingNode.nodeObj.x = nextX;
+                draggingNode.nodeObj.y = nextY;
+                draggingNode.cardEl.style.left = `${nextX}px`;
+                draggingNode.cardEl.style.top = `${nextY}px`;
+                renderTimelineEdgesOnly();
+            }
+            return;
+        }
         if (!panning) return;
         state.tlPanX = e.clientX - startX;
         state.tlPanY = e.clientY - startY;
         applyTimelineTransform();
     });
     window.addEventListener('mouseup', () => {
+        if (draggingNode) {
+            if (draggingNode.active) {
+                draggingNode.cardEl.classList.remove('dragging');
+                state.tlDirty = true;
+                state.tlSuppressClickUntil = Date.now() + 140;
+                updateTimelineToolbarState();
+            }
+            draggingNode = null;
+        }
         if (!panning) return;
         panning = false;
         viewport.classList.remove('panning');
