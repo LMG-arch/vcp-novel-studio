@@ -1,84 +1,136 @@
-/* Novelmodules/novel.css — 小说书库：宋韵竹轩藏书阁、3D 线装典籍、思维导图分支时间线与划词 AI 改稿小窗 */
+/* Novelmodules/novel.css — 小说书库：自动联动 VCPChat 当前主题 + 护眼长篇阅读/编辑体系 + 可调字号与实时字数 */
 
-/* 夜雨竹轩（深色主题：青黛竹影夜光 + 沉香乌檀实木 + 素麻宣纸，绝不沿用主窗体糖果粉按钮色） */
-body:not(.light-theme):not(.bamboo-daylight) {
-    --nv-bg: #121817;
-    --nv-bg-grad: radial-gradient(circle at 84% 14%, rgba(128, 174, 162, 0.16), transparent 52%),
-                  linear-gradient(155deg, #101615 0%, #17201e 55%, #121817 100%);
-    --nv-panel: rgba(24, 31, 29, 0.88);
-    --nv-panel-solid: #1a2321;
-    --nv-border: rgba(196, 176, 138, 0.22);
-    --nv-text: #ece7da;
-    --nv-sub: #a6b0a8;
-    --nv-accent: #5d9486;
-    --nv-accent-warm: #c9ae7a;
+/* 1. 默认模式：全面跟随 VCPChat 当前激活主题（styles/themes.css），并用高实度混色护眼纸面消除炫光 */
+body {
+    --nv-reader-font-size: 18px;
+    --nv-editor-font-size: 16px;
+    --nv-reader-line-height: 1.85;
+
+    --nv-bg: var(--primary-bg, #161a24);
+    --nv-panel: color-mix(in srgb, var(--secondary-bg, #1e2432) 92%, var(--primary-bg, #161a24) 8%);
+    --nv-panel-solid: color-mix(in srgb, var(--secondary-bg, #1e2432) 97%, var(--primary-bg, #161a24) 3%);
+    --nv-paper-bg: color-mix(in srgb, var(--primary-bg, #161a24) 96%, var(--secondary-bg, #1e2432) 4%);
+    --nv-border: color-mix(in srgb, var(--border-color, rgba(168, 180, 204, 0.28)) 86%, var(--primary-text, #f0f2f7) 14%);
+    --nv-text: var(--primary-text, #eef1f7);
+    --nv-sub: color-mix(in srgb, var(--secondary-text, #aeb9ce) 80%, var(--primary-text, #eef1f7) 20%);
+    --nv-accent: var(--button-bg, var(--highlight-text, #4f86f7));
+    --nv-accent-hover: var(--button-hover-bg, var(--nv-accent));
+    --nv-accent-warm: var(--highlight-text, var(--quoted-text, #d89b56));
+    --nv-accent-fg: var(--text-on-accent, #ffffff);
+    --nv-seal: var(--danger-color, #b34242);
+    --nv-hover: color-mix(in srgb, var(--accent-bg, rgba(128, 156, 210, 0.22)) 52%, transparent);
+    --nv-code-bg: color-mix(in srgb, var(--tertiary-bg, #121620) 76%, var(--secondary-bg, #1e2432) 24%);
+    --nv-danger: var(--danger-color, #d95a66);
+    --nv-ok: var(--success-color, #38ada9);
+    --nv-warn: var(--highlight-text, #d89b3c);
+
+    --nv-cabinet-bg: color-mix(in srgb, var(--secondary-bg, #1e2432) 86%, var(--primary-bg, #161a24) 14%);
+    --nv-wood-dark: color-mix(in srgb, var(--secondary-bg, #222938) 64%, #2b1e16 36%);
+    --nv-wood-mid: color-mix(in srgb, var(--accent-bg, #2d384c) 60%, #412d21 40%);
+    --nv-wood-light: color-mix(in srgb, var(--accent-bg, #3a4862) 52%, #593e2e 48%);
+    --nv-wood-line: color-mix(in srgb, var(--nv-accent-warm) 36%, var(--nv-border) 64%);
+    --nv-lattice-line: color-mix(in srgb, var(--border-color, rgba(160, 175, 200, 0.22)) 42%, transparent);
+    --nv-sun-core: color-mix(in srgb, var(--nv-accent) 14%, transparent);
+    --nv-sun-mid: color-mix(in srgb, var(--nv-accent-warm) 7%, transparent);
+    --nv-bamboo-light: color-mix(in srgb, var(--nv-sub) 26%, transparent);
+    --nv-bamboo-dark: color-mix(in srgb, var(--nv-sub) 18%, transparent);
+    --nv-bamboo-leaf: color-mix(in srgb, var(--nv-accent) 22%, transparent);
+    --nv-eave: color-mix(in srgb, var(--secondary-bg, #202836) 36%, transparent);
+    --nv-blind-slat: color-mix(in srgb, var(--nv-border) 48%, transparent);
+    --nv-slip-bg: #f6f0e2;
+    --nv-slip-ink: #241d16;
+    --nv-plaque-bg: var(--nv-panel-solid);
+    --nv-plaque-ink: var(--nv-text);
+    --nv-plaque-sub: var(--nv-sub);
+    --nv-canvas-dot: color-mix(in srgb, var(--nv-sub) 26%, transparent);
+}
+
+/* 2. 可选备用外观：暖纸护眼（低蓝光柔和米宣纸，独立于外部壁纸，极佳长篇纯写作体验） */
+body.novel-theme-paper {
+    color-scheme: light;
+    --nv-bg: #f4efe2;
+    --nv-bg-grad: radial-gradient(circle at 82% 16%, rgba(255, 251, 236, 0.92), rgba(232, 236, 224, 0.52) 56%, transparent 82%),
+                  linear-gradient(155deg, #f5f0e4 0%, #ebe7d9 62%, #f1ece0 100%);
+    --nv-panel: rgba(252, 249, 240, 0.96);
+    --nv-panel-solid: #fcf8ed;
+    --nv-paper-bg: #faf6eb;
+    --nv-border: rgba(74, 56, 38, 0.18);
+    --nv-text: #272019;
+    --nv-sub: #5c554b;
+    --nv-accent: #356458;
+    --nv-accent-hover: #295046;
+    --nv-accent-warm: #8e6b38;
+    --nv-accent-fg: #fbf8f1;
+    --nv-seal: #9c3832;
+    --nv-hover: rgba(53, 100, 88, 0.10);
+    --nv-code-bg: #f1ead9;
+    --nv-danger: #b9444c;
+    --nv-ok: #2b7a6f;
+    --nv-warn: #a66f1f;
+    --nv-cabinet-bg: linear-gradient(180deg, rgba(250, 246, 236, 0.84) 0%, rgba(238, 232, 218, 0.90) 100%);
+    --nv-wood-dark: #4b3425;
+    --nv-wood-mid: #634632;
+    --nv-wood-light: #7c5942;
+    --nv-wood-line: rgba(176, 138, 86, 0.36);
+    --nv-lattice-line: rgba(96, 70, 52, 0.16);
+    --nv-sun-core: rgba(255, 250, 224, 0.85);
+    --nv-sun-mid: rgba(212, 226, 214, 0.32);
+    --nv-bamboo-light: rgba(102, 138, 110, 0.48);
+    --nv-bamboo-dark: rgba(68, 102, 78, 0.40);
+    --nv-bamboo-leaf: rgba(92, 136, 104, 0.44);
+    --nv-eave: rgba(86, 98, 92, 0.28);
+    --nv-blind-slat: rgba(138, 116, 86, 0.32);
+    --nv-slip-bg: #f8f3e6;
+    --nv-slip-ink: #271f18;
+    --nv-plaque-bg: rgba(250, 245, 234, 0.94);
+    --nv-plaque-ink: #272019;
+    --nv-plaque-sub: #5c554b;
+    --nv-canvas-dot: rgba(53, 100, 88, 0.16);
+    background-image: var(--nv-bg-grad);
+}
+
+/* 3. 可选备用外观：竹轩幽夜（沉静墨青深色竹轩） */
+body.novel-theme-bamboo-night {
+    color-scheme: dark;
+    --nv-bg: #151b1a;
+    --nv-bg-grad: radial-gradient(circle at 84% 14%, rgba(128, 174, 162, 0.14), transparent 52%),
+                  linear-gradient(155deg, #131918 0%, #192220 55%, #151b1a 100%);
+    --nv-panel: rgba(26, 34, 32, 0.94);
+    --nv-panel-solid: #1c2523;
+    --nv-paper-bg: #18201e;
+    --nv-border: rgba(196, 176, 138, 0.24);
+    --nv-text: #efeae0;
+    --nv-sub: #b4bdb6;
+    --nv-accent: #5e9788;
+    --nv-accent-hover: #70ab9c;
+    --nv-accent-warm: #d4b882;
     --nv-accent-fg: #f8f5ec;
-    --nv-seal: #993732;
-    --nv-hover: rgba(93, 148, 134, 0.14);
-    --nv-code-bg: rgba(9, 13, 12, 0.42);
-    --nv-cabinet-bg: linear-gradient(180deg, rgba(22, 31, 28, 0.72) 0%, rgba(16, 22, 20, 0.88) 100%);
+    --nv-seal: #a8423d;
+    --nv-hover: rgba(94, 151, 136, 0.16);
+    --nv-code-bg: #141c1a;
+    --nv-danger: #d96b72;
+    --nv-ok: #469d91;
+    --nv-warn: #d89d42;
+    --nv-cabinet-bg: linear-gradient(180deg, rgba(24, 33, 30, 0.88) 0%, rgba(18, 24, 22, 0.94) 100%);
     --nv-wood-dark: #251a14;
     --nv-wood-mid: #38271e;
     --nv-wood-light: #4e372a;
-    --nv-wood-line: rgba(201, 174, 122, 0.22);
+    --nv-wood-line: rgba(201, 174, 122, 0.24);
     --nv-lattice-line: rgba(92, 71, 56, 0.42);
-    --nv-sun-core: rgba(162, 206, 195, 0.22);
+    --nv-sun-core: rgba(162, 206, 195, 0.18);
     --nv-sun-mid: rgba(114, 160, 148, 0.08);
-    --nv-bamboo-light: rgba(112, 164, 147, 0.65);
-    --nv-bamboo-dark: rgba(66, 108, 95, 0.56);
-    --nv-bamboo-leaf: rgba(114, 174, 152, 0.62);
-    --nv-eave: rgba(42, 58, 54, 0.66);
-    --nv-blind-slat: rgba(92, 74, 52, 0.58);
+    --nv-bamboo-light: rgba(112, 164, 147, 0.56);
+    --nv-bamboo-dark: rgba(66, 108, 95, 0.46);
+    --nv-bamboo-leaf: rgba(114, 174, 152, 0.52);
+    --nv-eave: rgba(42, 58, 54, 0.58);
+    --nv-blind-slat: rgba(92, 74, 52, 0.52);
     --nv-slip-bg: #f1ead8;
     --nv-slip-ink: #241d16;
-    --nv-plaque-bg: rgba(24, 31, 28, 0.82);
-    --nv-plaque-ink: #eae3d2;
-    --nv-plaque-sub: rgba(212, 204, 186, 0.68);
+    --nv-plaque-bg: rgba(26, 34, 32, 0.92);
+    --nv-plaque-ink: #efeae0;
+    --nv-plaque-sub: #b4bdb6;
     --nv-canvas-dot: rgba(140, 182, 170, 0.18);
-}
-
-/* 昼轩晴岚（浅色主题 / 手动昼光：还原惊鸿竹轩原画江南水榭晨光、月白宣纸、沉檀木作与竹影） */
-body.light-theme,
-body.bamboo-daylight {
-    --nv-bg: #efeae0;
-    --nv-bg-grad: radial-gradient(circle at 82% 16%, rgba(255, 250, 232, 0.92), rgba(226, 235, 229, 0.58) 54%, transparent 80%),
-                  linear-gradient(155deg, #f3efe6 0%, #e6ece7 62%, #ece7dc 100%);
-    --nv-panel: rgba(252, 249, 242, 0.90);
-    --nv-panel-solid: #faf6ed;
-    --nv-border: rgba(74, 54, 38, 0.16);
-    --nv-text: #2a221b;
-    --nv-sub: #666358;
-    --nv-accent: #39665b;
-    --nv-accent-warm: #9a7846;
-    --nv-accent-fg: #fbf8f1;
-    --nv-seal: #9c3832;
-    --nv-hover: rgba(57, 102, 91, 0.09);
-    --nv-code-bg: rgba(74, 54, 38, 0.055);
-    --nv-cabinet-bg: linear-gradient(180deg, rgba(250, 247, 239, 0.56) 0%, rgba(235, 232, 221, 0.72) 100%);
-    --nv-wood-dark: #2c1e17;
-    --nv-wood-mid: #402d22;
-    --nv-wood-light: #594032;
-    --nv-wood-line: rgba(188, 152, 102, 0.34);
-    --nv-lattice-line: rgba(96, 70, 52, 0.18);
-    --nv-sun-core: rgba(255, 251, 230, 0.85);
-    --nv-sun-mid: rgba(208, 225, 212, 0.32);
-    --nv-bamboo-light: rgba(102, 138, 110, 0.62);
-    --nv-bamboo-dark: rgba(68, 102, 78, 0.52);
-    --nv-bamboo-leaf: rgba(92, 136, 104, 0.56);
-    --nv-eave: rgba(86, 98, 92, 0.34);
-    --nv-blind-slat: rgba(138, 116, 86, 0.34);
-    --nv-slip-bg: #f8f3e6;
-    --nv-slip-ink: #271f18;
-    --nv-plaque-bg: rgba(250, 245, 234, 0.86);
-    --nv-plaque-ink: #2b221a;
-    --nv-plaque-sub: rgba(74, 62, 50, 0.68);
-    --nv-canvas-dot: rgba(57, 102, 91, 0.14);
-}
-
-:root {
-    --nv-danger: #c44f56;
-    --nv-ok: #36877c;
-    --nv-warn: #c78d36;
+    background-image: var(--nv-bg-grad);
 }
 
 * { box-sizing: border-box; }
@@ -87,11 +139,39 @@ html, body {
     margin: 0;
     height: 100%;
     overflow: hidden;
-    font-family: 'Segoe UI', 'Microsoft YaHei UI', system-ui, sans-serif;
-    font-size: 14px;
+    font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+    font-size: 14.5px;
+    -webkit-font-smoothing: antialiased;
     color: var(--nv-text);
-    background: var(--nv-bg);
-    background-image: var(--nv-bg-grad);
+    background-color: var(--nv-bg);
+}
+
+/* 跟随 VCPChat 壁纸时的柔和护眼面纱层（工作区更实静，书架保留淡淡氛围） */
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 0;
+    background: color-mix(in srgb, var(--nv-bg) 62%, transparent);
+    backdrop-filter: blur(4px);
+    transition: background-color 0.2s ease;
+}
+
+body.in-workspace::before {
+    background: color-mix(in srgb, var(--nv-bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+}
+
+body.novel-theme-paper::before,
+body.novel-theme-bamboo-night::before {
+    display: none;
+}
+
+#title-bar,
+#app-main {
+    position: relative;
+    z-index: 1;
 }
 
 button, input, select, textarea {
@@ -103,7 +183,7 @@ button, input, select, textarea {
     background: var(--nv-panel);
     border: 1px solid var(--nv-border);
     border-radius: 8px;
-    backdrop-filter: blur(14px);
+    backdrop-filter: blur(12px);
 }
 
 /* ---------- 标题栏 ---------- */
@@ -165,18 +245,19 @@ button, input, select, textarea {
 .tb-btn, .btn {
     border: 1px solid var(--nv-border);
     border-radius: 6px;
-    background: var(--nv-hover);
+    background: var(--nv-panel);
+    color: var(--nv-text);
     padding: 6px 12px;
     cursor: pointer;
-    transition: background 0.16s ease, border-color 0.16s ease, opacity 0.16s ease;
+    transition: border-color 0.16s ease, opacity 0.16s ease;
     white-space: nowrap;
 }
 
 .tb-btn.subtle {
     font-size: 12px;
     padding: 4px 10px;
-    color: var(--nv-sub);
-    background: transparent;
+    color: var(--nv-text);
+    background: color-mix(in srgb, var(--nv-panel) 78%, transparent);
 }
 
 .tb-btn:hover, .btn:hover:not(:disabled) {
@@ -334,12 +415,17 @@ button, input, select, textarea {
 .filter-chip {
     border: 1px solid var(--nv-border);
     background: var(--nv-panel);
-    color: var(--nv-sub);
+    color: color-mix(in srgb, var(--nv-text) 82%, var(--nv-sub) 18%);
     border-radius: 999px;
     padding: 5px 12px;
-    font-size: 12px;
+    font-size: 12.5px;
     cursor: pointer;
-    transition: all 0.16s ease;
+    transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.filter-chip:hover {
+    border-color: var(--nv-accent);
+    color: var(--nv-text);
 }
 
 .filter-chip.active {
@@ -364,6 +450,14 @@ button, input, select, textarea {
     height: calc(100% - 48px);
     pointer-events: none;
     z-index: 0;
+}
+
+body:not(.novel-theme-paper):not(.novel-theme-bamboo-night) .bamboo-courtyard-bg {
+    opacity: 0.34;
+}
+
+body.in-workspace .bamboo-courtyard-bg {
+    display: none;
 }
 
 .guofeng-cabinet {
@@ -482,10 +576,10 @@ button, input, select, textarea {
     align-items: center;
     gap: 10px;
     padding: 5px 18px 5px 22px;
-    background: var(--nv-wood-dark);
+    background: var(--nv-plaque-bg);
     border: 1.5px solid var(--nv-wood-line);
     border-radius: 3px;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25), inset 0 0 0 2px rgba(201, 174, 122, 0.14);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22), inset 0 0 0 1px color-mix(in srgb, var(--nv-accent-warm) 18%, transparent);
 }
 
 .plaque-title {
@@ -493,7 +587,7 @@ button, input, select, textarea {
     font-size: 16px;
     font-weight: 700;
     letter-spacing: 0.28em;
-    color: #efe5cf;
+    color: var(--nv-plaque-ink);
 }
 
 .plaque-seal {
@@ -891,8 +985,10 @@ button, input, select, textarea {
 .book-plaque {
     width: 100%;
     text-align: center;
-    line-height: 1.25;
-    padding: 3px 2px 1px;
+    line-height: 1.3;
+    padding: 4px 4px 2px;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--nv-plaque-bg) 78%, transparent);
     position: relative;
     z-index: 3;
 }
@@ -900,17 +996,17 @@ button, input, select, textarea {
 .book-plaque-title {
     font-family: 'KaiTi', 'STKaiti', 'SimSun', serif;
     font-weight: 700;
-    font-size: 12px;
-    color: #f3ecda;
+    font-size: 13px;
+    color: var(--nv-plaque-ink);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
 .book-plaque-meta {
-    font-size: 9.5px;
-    color: rgba(243, 236, 218, 0.76);
-    margin-top: 1px;
+    font-size: 10.5px;
+    color: var(--nv-plaque-sub);
+    margin-top: 2px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -938,8 +1034,8 @@ button, input, select, textarea {
 .opening-book-pages {
     position: fixed;
     inset: 0;
-    background: linear-gradient(155deg, #1b2522 0%, #151d1b 55%, #111817 100%);
-    border: 1px solid rgba(201, 174, 122, 0.24);
+    background: var(--nv-paper-bg);
+    border: 1px solid var(--nv-border);
     display: flex;
     align-items: center;
     justify-content: center;
@@ -947,8 +1043,7 @@ button, input, select, textarea {
     will-change: transform, opacity;
 }
 
-body.light-theme .opening-book-pages,
-body.bamboo-daylight .opening-book-pages {
+body.novel-theme-paper .opening-book-pages {
     background: linear-gradient(155deg, #f6f1e6 0%, #ebe5d8 58%, #f3eee3 100%);
     border-color: rgba(122, 96, 62, 0.22);
 }
@@ -961,7 +1056,8 @@ body.bamboo-daylight .opening-book-pages {
 }
 
 body.light-theme .book-open-overlay.from-scroll .opening-book-pages,
-body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
+body[data-vcp-theme="light"] .book-open-overlay.from-scroll .opening-book-pages,
+body.novel-theme-paper .book-open-overlay.from-scroll .opening-book-pages {
     background:
         linear-gradient(180deg, transparent 54px, rgba(72, 108, 94, 0.36) 54px 58px, transparent 58px, transparent calc(100% - 58px), rgba(72, 108, 94, 0.36) calc(100% - 58px) calc(100% - 54px), transparent calc(100% - 54px)),
         repeating-linear-gradient(90deg, rgba(212, 186, 128, 0.45) 0px, rgba(232, 211, 162, 0.52) 38px, rgba(140, 112, 64, 0.26) 41px, rgba(212, 186, 128, 0.45) 44px),
@@ -996,7 +1092,8 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
 }
 
 body.light-theme .book-open-overlay.from-scroll .opening-pages-inner,
-body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
+body[data-vcp-theme="light"] .book-open-overlay.from-scroll .opening-pages-inner,
+body.novel-theme-paper .book-open-overlay.from-scroll .opening-pages-inner {
     background: rgba(249, 244, 232, 0.58);
     border-color: rgba(118, 90, 50, 0.28);
 }
@@ -1344,20 +1441,20 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
     border: none;
     background: transparent;
     text-align: left;
-    padding: 5.5px 8px;
+    padding: 6px 8px;
     border-radius: 6px;
     cursor: pointer;
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: 6px;
-    font-size: 12.5px;
+    font-size: 13px;
     color: var(--nv-text);
 }
 
 .outline-item:hover { background: var(--nv-hover); }
 .outline-item.active {
-    background: rgba(216, 180, 115, 0.18);
+    background: color-mix(in srgb, var(--nv-accent) 18%, transparent);
     color: var(--nv-accent);
     font-weight: 600;
 }
@@ -1458,27 +1555,68 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    flex-wrap: wrap;
+    gap: 8px 12px;
     padding: 10px 14px;
     border-bottom: 1px solid var(--nv-border);
+    background: var(--nv-panel-solid);
 }
 
-.editor-file-info { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.editor-file-info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex: 1 1 260px;
+    flex-wrap: wrap;
+}
+
 .file-path-pill {
     font-family: Consolas, 'Courier New', monospace;
-    font-size: 12px;
-    padding: 3px 8px;
-    border-radius: 4px;
+    font-size: 12.5px;
+    padding: 3px 9px;
+    border-radius: 5px;
     background: var(--nv-code-bg);
+    border: 1px solid var(--nv-border);
+    max-width: 300px;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.dirty-badge, .readonly-badge {
-    font-size: 11px;
-    padding: 2px 7px;
+.word-count-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 12px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    padding: 3px 10px;
     border-radius: 999px;
+    background: color-mix(in srgb, var(--nv-accent) 15%, var(--nv-code-bg) 85%);
+    border: 1px solid color-mix(in srgb, var(--nv-accent) 38%, var(--nv-border) 62%);
+    color: var(--nv-text);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.word-count-delta {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--nv-ok);
+}
+
+.word-count-delta.negative {
+    color: var(--nv-warn);
+}
+
+.word-count-pill[hidden] { display: none; }
+
+.dirty-badge, .readonly-badge {
+    font-size: 11.5px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    flex-shrink: 0;
 }
 .dirty-badge { background: rgba(224, 168, 74, 0.22); color: var(--nv-warn); }
 .readonly-badge { background: var(--nv-code-bg); color: var(--nv-sub); }
@@ -1487,6 +1625,49 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-wrap: wrap;
+}
+
+.font-size-control {
+    display: inline-flex;
+    align-items: center;
+    background: var(--nv-code-bg);
+    border: 1px solid var(--nv-border);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 1px;
+}
+
+.font-step-btn,
+.font-step-val {
+    border: none;
+    background: transparent;
+    color: var(--nv-text);
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 12px;
+    line-height: 1.2;
+    padding: 4px 7px;
+    transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.font-step-val {
+    font-variant-numeric: tabular-nums;
+    color: var(--nv-sub);
+    min-width: 44px;
+    text-align: center;
+    font-weight: 600;
+}
+
+.font-step-btn:hover:not(:disabled),
+.font-step-val:hover {
+    background: var(--nv-hover);
+    color: var(--nv-accent);
+}
+
+.font-step-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
 }
 
 .reader-style-btn.active {
@@ -1542,10 +1723,50 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
 
 .markdown-preview {
     position: relative;
-    padding: 18px 24px 28px;
+    padding: 24px clamp(24px, 4vw, 56px) 44px;
     overflow-y: auto;
-    line-height: 1.75;
+    font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
+    font-size: var(--nv-reader-font-size, 18px);
+    line-height: var(--nv-reader-line-height, 1.85);
+    color: var(--nv-text);
+    background: var(--nv-paper-bg);
     scrollbar-width: thin;
+}
+
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .editable-md-block,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > ul,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > ol,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > hr,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .preview-append-bar,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .preview-edit-marks-footer,
+.editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .inline-block-editor-wrap {
+    max-width: 840px;
+    margin-left: auto;
+    margin-right: auto;
+}
+
+.markdown-preview h1 { font-size: 1.58em; line-height: 1.38; margin: 0.4em 0 0.65em; }
+.markdown-preview h2 { font-size: 1.32em; line-height: 1.42; margin: 0.95em 0 0.5em; }
+.markdown-preview h3 { font-size: 1.15em; line-height: 1.45; margin: 0.8em 0 0.42em; }
+.markdown-preview p { margin: 0.68em 0; }
+.markdown-preview ul, .markdown-preview ol { margin: 0.6em 0; padding-left: 1.55em; }
+.markdown-preview li { margin: 0.34em 0; }
+.markdown-preview code {
+    font-family: Consolas, 'Microsoft YaHei Mono', monospace;
+    font-size: 0.9em;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--nv-code-bg);
+}
+.markdown-preview pre {
+    font-family: Consolas, 'Microsoft YaHei Mono', monospace;
+    font-size: 0.9em;
+    line-height: 1.6;
+    padding: 12px 14px;
+    border-radius: 6px;
+    background: var(--nv-code-bg);
+    border: 1px solid var(--nv-border);
+    overflow-x: auto;
 }
 
 /* 阅读模式下支持悬停识别与双击/点击直改段落 */
@@ -1621,15 +1842,16 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
 
 .inline-block-textarea {
     width: 100%;
-    min-height: 54px;
-    max-height: 280px;
-    padding: 8px 10px;
+    min-height: 60px;
+    max-height: 320px;
+    padding: 10px 12px;
     border-radius: 5px;
     border: 1px solid var(--nv-border);
-    background: var(--nv-code-bg);
+    background: var(--nv-paper-bg);
     color: var(--nv-text);
-    font-size: 14px;
-    line-height: 1.7;
+    font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Segoe UI', system-ui, sans-serif;
+    font-size: var(--nv-editor-font-size, 16px);
+    line-height: 1.75;
     resize: vertical;
     outline: none;
 }
@@ -1738,7 +1960,8 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
 }
 
 body.light-theme .preview-mark-before,
-body.bamboo-daylight .preview-mark-before {
+body[data-vcp-theme="light"] .preview-mark-before,
+body.novel-theme-paper .preview-mark-before {
     color: #962f33;
 }
 
@@ -1750,7 +1973,8 @@ body.bamboo-daylight .preview-mark-before {
 }
 
 body.light-theme .preview-mark-after,
-body.bamboo-daylight .preview-mark-after {
+body[data-vcp-theme="light"] .preview-mark-after,
+body.novel-theme-paper .preview-mark-after {
     color: #215e54;
 }
 
@@ -1765,9 +1989,9 @@ body.bamboo-daylight .preview-mark-after {
     letter-spacing: 0.08em;
     font-family: 'KaiTi', 'STKaiti', 'SimSun', 'Microsoft YaHei UI', serif;
     background:
-        linear-gradient(180deg, transparent 16px, rgba(72, 108, 94, 0.26) 16px 19px, transparent 19px, transparent calc(100% - 19px), rgba(72, 108, 94, 0.26) calc(100% - 19px) calc(100% - 16px), transparent calc(100% - 16px)),
-        radial-gradient(ellipse at 50% 45%, rgba(206, 178, 120, 0.08), transparent 72%),
-        var(--nv-code-bg);
+        linear-gradient(180deg, transparent 16px, rgba(72, 108, 94, 0.24) 16px 19px, transparent 19px, transparent calc(100% - 19px), rgba(72, 108, 94, 0.24) calc(100% - 19px) calc(100% - 16px), transparent calc(100% - 16px)),
+        radial-gradient(ellipse at 50% 45%, rgba(206, 178, 120, 0.06), transparent 72%),
+        var(--nv-paper-bg);
 }
 
 .markdown-preview.bamboo-vertical-reader h1,
@@ -1831,13 +2055,14 @@ body.bamboo-daylight .preview-mark-after {
     height: 100%;
     border: none;
     border-left: 1px solid var(--nv-border);
-    background: var(--nv-code-bg);
-    padding: 16px 20px;
+    background: var(--nv-paper-bg);
+    color: var(--nv-text);
+    padding: 20px 24px;
     resize: none;
     outline: none;
-    font-family: Consolas, 'Microsoft YaHei Mono', monospace;
-    font-size: 13.5px;
-    line-height: 1.65;
+    font-family: 'PingFang SC', 'Microsoft YaHei UI', Consolas, 'Microsoft YaHei Mono', monospace;
+    font-size: var(--nv-editor-font-size, 16px);
+    line-height: 1.75;
 }
 
 .editor-body.mode-edit .markdown-source { border-left: none; }
@@ -2234,13 +2459,13 @@ body.bamboo-daylight .preview-mark-after {
 .log-diff-item {
     border-radius: 6px;
     border: 1px solid var(--nv-border);
-    background: var(--nv-panel);
-    padding: 8px 10px;
+    background: var(--nv-panel-solid);
+    padding: 8px 11px;
     display: flex;
     flex-direction: column;
     gap: 5px;
-    font-size: 12.5px;
-    line-height: 1.6;
+    font-size: clamp(13px, calc(var(--nv-reader-font-size, 18px) * 0.85), 22px);
+    line-height: 1.65;
 }
 
 .log-diff-loc {
@@ -2498,13 +2723,14 @@ body.bamboo-daylight .preview-mark-after {
 .ise-input {
     width: 100%;
     min-height: 76px;
-    max-height: 220px;
+    max-height: 240px;
     padding: 8px 10px;
     border-radius: 5px;
     border: 1px solid var(--nv-border);
-    background: var(--nv-code-bg);
-    font-size: 13.5px;
-    line-height: 1.6;
+    background: var(--nv-paper-bg);
+    color: var(--nv-text);
+    font-size: var(--nv-editor-font-size, 16px);
+    line-height: 1.7;
     resize: vertical;
     outline: none;
 }
@@ -2935,7 +3161,8 @@ body.bamboo-daylight .preview-mark-after {
 }
 
 body.light-theme .desk-sun-bamboo-shadow,
-body.bamboo-daylight .desk-sun-bamboo-shadow {
+body[data-vcp-theme="light"] .desk-sun-bamboo-shadow,
+body.novel-theme-paper .desk-sun-bamboo-shadow {
     background:
         linear-gradient(126deg, rgba(255, 252, 232, 0.36) 0%, transparent 48%, rgba(84, 62, 36, 0.08) 100%),
         repeating-linear-gradient(132deg, transparent 0 54px, rgba(58, 88, 66, 0.08) 54px 60px, transparent 60px 136px);
@@ -2984,7 +3211,8 @@ body.bamboo-daylight .desk-sun-bamboo-shadow {
 }
 
 body.light-theme .guofeng-cabinet.mode-bamboo-desk,
-body.bamboo-daylight .guofeng-cabinet.mode-bamboo-desk {
+body[data-vcp-theme="light"] .guofeng-cabinet.mode-bamboo-desk,
+body.novel-theme-paper .guofeng-cabinet.mode-bamboo-desk {
     border-color: #6b482e;
     background:
         radial-gradient(ellipse at 48% 36%, rgba(255, 250, 224, 0.56), transparent 66%),
@@ -3053,7 +3281,8 @@ body.bamboo-daylight .guofeng-cabinet.mode-bamboo-desk {
 }
 
 body.light-theme .desk-mat-row,
-body.bamboo-daylight .desk-mat-row {
+body[data-vcp-theme="light"] .desk-mat-row,
+body.novel-theme-paper .desk-mat-row {
     background:
         repeating-linear-gradient(90deg, rgba(162, 134, 86, 0.06) 0 8px, transparent 8px 10px),
         repeating-linear-gradient(0deg, rgba(162, 134, 86, 0.05) 0 12px, rgba(122, 92, 52, 0.05) 12px 14px),
@@ -3097,7 +3326,8 @@ body.bamboo-daylight .desk-mat-row {
 }
 
 body.light-theme .desk-mat-label,
-body.bamboo-daylight .desk-mat-label {
+body[data-vcp-theme="light"] .desk-mat-label,
+body.novel-theme-paper .desk-mat-label {
     color: rgba(74, 54, 34, 0.78);
     background: rgba(250, 245, 232, 0.72);
     border-color: rgba(132, 98, 56, 0.34);
@@ -3153,7 +3383,8 @@ body.bamboo-daylight .desk-mat-label {
 }
 
 body.light-theme .fore-inscription,
-body.bamboo-daylight .fore-inscription {
+body[data-vcp-theme="light"] .fore-inscription,
+body.novel-theme-paper .fore-inscription {
     color: rgba(88, 64, 38, 0.72);
 }
 

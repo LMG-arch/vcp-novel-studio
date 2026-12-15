@@ -6,6 +6,8 @@ const api = window.utilityAPI || window.electronAPI;
 
 const STORAGE_KEYS = {
     ambiance: 'vcp_novel_bamboo_ambiance',
+    uiThemeMode: 'vcp_novel_ui_theme_mode',
+    readerFontSize: 'vcp_novel_reader_font_size',
     shelfViewMode: 'vcp_novel_shelf_view_mode',
     bambooReaderMode: 'vcp_novel_bamboo_reader_mode',
     inlineReadEditMode: 'vcp_novel_inline_read_edit_mode',
@@ -13,6 +15,34 @@ const STORAGE_KEYS = {
     collapsedGroups: 'vcp_novel_collapsed_groups',
     collapsedVolumes: 'vcp_novel_collapsed_volumes',
 };
+
+const FONT_SIZE_MIN = 14;
+const FONT_SIZE_MAX = 34;
+const FONT_SIZE_DEFAULT = 18;
+const FONT_SIZE_STEP = 2;
+const ALLOWED_UI_THEMES = ['vcp', 'paper', 'bamboo-night'];
+
+function loadInitialUiThemeMode() {
+    try {
+        const saved = localStorage.getItem(STORAGE_KEYS.uiThemeMode);
+        if (ALLOWED_UI_THEMES.includes(saved)) return saved;
+    } catch { /* ignore */ }
+    return 'vcp';
+}
+
+function clampFontSize(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n)) return FONT_SIZE_DEFAULT;
+    return Math.max(FONT_SIZE_MIN, Math.min(FONT_SIZE_MAX, Math.round(n)));
+}
+
+function loadInitialReaderFontSize() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.readerFontSize);
+        if (raw !== null) return clampFontSize(raw);
+    } catch { /* ignore */ }
+    return FONT_SIZE_DEFAULT;
+}
 
 const EDIT_MARKS_ANCHOR = '<!-- 惊鸿修订备注区（导出发布时可按此标记一键整块剥离） -->';
 const EDIT_MARKS_ANCHOR_RE = /<!--\s*(?:惊鸿修订备注区|NOVEL_PLUGIN_EDIT_MARKS)[^>]*-->/;
@@ -38,6 +68,9 @@ const state = {
     books: [],
     shelfQuery: '',
     shelfGenre: 'all',
+    uiThemeMode: loadInitialUiThemeMode(),
+    vcpThemeBrightness: 'dark',
+    readerFontSize: loadInitialReaderFontSize(),
     shelfViewMode: localStorage.getItem(STORAGE_KEYS.shelfViewMode) === 'desk' ? 'desk' : 'cabinet',
     bambooReaderMode: localStorage.getItem(STORAGE_KEYS.bambooReaderMode) === '1',
     inlineReadEditMode: localStorage.getItem(STORAGE_KEYS.inlineReadEditMode) === '1',
@@ -146,23 +179,151 @@ const GUOFENG_PALETTES = {
 };
 
 function applyTheme(theme) {
-    document.body.classList.toggle('light-theme', theme === 'light');
+    const mode = theme === 'light' ? 'light' : 'dark';
+    state.vcpThemeBrightness = mode;
+    document.body.classList.toggle('light-theme', mode === 'light');
+    document.body.setAttribute('data-vcp-theme', mode);
+    syncAmbianceButton();
+}
+
+function applyNovelUiThemeMode(themeMode, { persist = true } = {}) {
+    const next = ALLOWED_UI_THEMES.includes(themeMode) ? themeMode : 'vcp';
+    state.uiThemeMode = next;
+    document.body.classList.toggle('novel-theme-paper', next === 'paper');
+    document.body.classList.toggle('novel-theme-bamboo-night', next === 'bamboo-night');
+    if (persist) {
+        try {
+            localStorage.setItem(STORAGE_KEYS.uiThemeMode, next);
+        } catch { /* ignore */ }
+    }
     syncAmbianceButton();
 }
 
 function syncAmbianceButton() {
     const btn = $('shelf-ambiance-btn');
     if (!btn) return;
-    const isDay = document.body.classList.contains('bamboo-daylight') || document.body.classList.contains('light-theme');
-    btn.textContent = isDay ? '月夜竹轩' : '昼轩晴岚';
-    btn.title = isDay ? '切换为夜雨竹轩（清雅暗色）' : '切换为昼轩晴岚（惊鸿同款水榭晨光）';
+    if (state.uiThemeMode === 'paper') {
+        btn.textContent = '暖纸护眼';
+        btn.title = '当前为低蓝光暖纸护眼模式（点击切换为：竹轩幽夜）';
+    } else if (state.uiThemeMode === 'bamboo-night') {
+        btn.textContent = '竹轩幽夜';
+        btn.title = '当前为竹轩幽夜暗色（点击恢复跟随 VCPChat 主题）';
+    } else {
+        const tone = state.vcpThemeBrightness === 'light' ? '浅色' : '深色';
+        btn.textContent = `VCP主题 · ${tone}`;
+        btn.title = '当前已同步 VCPChat 实时主题（点击切换为：暖纸护眼）';
+    }
 }
 
 function initAmbiance() {
-    const saved = localStorage.getItem('vcp_novel_bamboo_ambiance');
-    if (saved === 'daylight') document.body.classList.add('bamboo-daylight');
-    else if (saved === 'night') document.body.classList.remove('bamboo-daylight');
-    syncAmbianceButton();
+    applyNovelUiThemeMode(state.uiThemeMode, { persist: false });
+}
+
+function reloadVcpThemeStylesheet(revision) {
+    const link = $('vcp-theme-stylesheet') || document.querySelector('link[href*="../styles/themes.css"]');
+    if (!link) return;
+    try {
+        const url = new URL(link.href, window.location.href);
+        url.searchParams.set('themeVersion', String(revision || Date.now()));
+        link.href = url.href;
+    } catch {
+        link.href = `../styles/themes.css?themeVersion=${encodeURIComponent(String(revision || Date.now()))}`;
+    }
+}
+
+function applyReaderFontSize(nextSize, { persist = true } = {}) {
+    const fs = clampFontSize(nextSize);
+    const editorFs = Math.max(13, fs - 2);
+    state.readerFontSize = fs;
+    document.body.style.setProperty('--nv-reader-font-size', `${fs}px`);
+    document.body.style.setProperty('--nv-editor-font-size', `${editorFs}px`);
+    const labelBtn = $('font-size-label');
+    if (labelBtn) labelBtn.textContent = `${fs}px`;
+    const decBtn = $('font-size-dec-btn');
+    const incBtn = $('font-size-inc-btn');
+    if (decBtn) decBtn.disabled = fs <= FONT_SIZE_MIN;
+    if (incBtn) incBtn.disabled = fs >= FONT_SIZE_MAX;
+    if (persist) {
+        try {
+            localStorage.setItem(STORAGE_KEYS.readerFontSize, String(fs));
+        } catch { /* ignore */ }
+    }
+}
+
+function stepReaderFontSize(delta, { announce = false } = {}) {
+    const prev = state.readerFontSize;
+    const next = clampFontSize(prev + delta);
+    applyReaderFontSize(next);
+    if (announce && next !== prev) {
+        toast(`字体已调至 ${next}px`);
+    }
+}
+
+function stripMarkdownFormatting(md) {
+    return String(md || '')
+        .replace(/```[\s\S]*?```/g, m => m.replace(/```[^\n]*\n?|```/g, ''))
+        .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/^\s{0,3}(?:#{1,6}|>|[-*+]|\d+\.)\s+/gm, '')
+        .replace(/[*_~`]+/g, '');
+}
+
+function computeDocumentWordStats(content, relPath = '') {
+    const raw = String(content || '');
+    const isJson = /\.json$/i.test(String(relPath || ''));
+    const { bodyMd, marksMd } = isJson ? { bodyMd: raw, marksMd: '' } : splitDocumentBodyAndMarks(raw);
+    const bodyChars = bodyMd.replace(/\s+/g, '').length;
+    const plainChars = isJson ? bodyChars : stripMarkdownFormatting(bodyMd).replace(/\s+/g, '').length;
+    const totalChars = raw.replace(/\s+/g, '').length;
+    const bodyLines = bodyMd ? bodyMd.split(/\r?\n/).length : 0;
+    const hasMarks = Boolean(marksMd.trim());
+    const readMinutes = Math.max(1, Math.ceil(plainChars / 450));
+    return { isJson, bodyChars, plainChars, totalChars, bodyLines, hasMarks, readMinutes };
+}
+
+function updateDocumentWordCountUI() {
+    const badge = $('doc-word-count-badge');
+    if (!badge) return;
+    if (!state.activeFilePath) {
+        badge.hidden = true;
+        badge.textContent = '';
+        badge.title = '';
+        return;
+    }
+    const fmt = n => Number(n || 0).toLocaleString('zh-CN');
+    const cur = computeDocumentWordStats(state.currentContent, state.activeFilePath);
+    const saved = computeDocumentWordStats(state.savedContent, state.activeFilePath);
+    const delta = state.fileDirty ? cur.bodyChars - saved.bodyChars : 0;
+
+    badge.hidden = false;
+    badge.textContent = '';
+    const mainLabel = document.createTextNode(
+        cur.isJson ? `JSON · ${fmt(cur.bodyChars)} 字符` : `正文 ${fmt(cur.bodyChars)} 字`,
+    );
+    badge.appendChild(mainLabel);
+
+    if (delta !== 0) {
+        const deltaSpan = document.createElement('span');
+        deltaSpan.className = `word-count-delta${delta < 0 ? ' negative' : ''}`;
+        deltaSpan.textContent = `(${delta > 0 ? `+${fmt(delta)}` : fmt(delta)})`;
+        badge.appendChild(deltaSpan);
+    }
+
+    const lines = [
+        `当前文档：${state.activeFilePath}`,
+        cur.isJson
+            ? `有效字符数（不含空白）：${fmt(cur.bodyChars)} 字符`
+            : `正文字数（不含空白与文末备注）：${fmt(cur.bodyChars)} 字`,
+    ];
+    if (!cur.isJson) {
+        lines.push(`纯文本字数（去除 Markdown 标记参考）：${fmt(cur.plainChars)} 字`);
+        if (cur.hasMarks) lines.push(`含文末备注总字符：${fmt(cur.totalChars)} 字符`);
+    }
+    lines.push(`总行数：${fmt(cur.bodyLines)} 行 · 预计阅读约 ${cur.readMinutes} 分钟`);
+    if (delta !== 0) {
+        lines.push(`较已保存版本变化：${delta > 0 ? `+${fmt(delta)}` : fmt(delta)} 字`);
+    }
+    badge.title = lines.join('\n');
 }
 
 function openModal(id) {
@@ -728,8 +889,11 @@ function showBookshelfView() {
     syncSearchModeUI();
     $('view-workspace').hidden = true;
     $('view-bookshelf').hidden = false;
+    document.body.classList.remove('in-workspace');
     $('back-shelf-btn').hidden = true;
     $('workspace-nav').hidden = true;
+    state.activeFilePath = null;
+    updateDocumentWordCountUI();
     $('header-title').textContent = '藏书阁 · 小说书库';
     $('header-subtitle').textContent = 'D:\\小说 · 卷帙浩繁，藏于青阁';
     loadBooks();
@@ -752,6 +916,7 @@ async function enterBookWorkspace(bookId, {
 
     $('view-bookshelf').hidden = true;
     $('view-workspace').hidden = false;
+    document.body.classList.add('in-workspace');
     $('back-shelf-btn').hidden = false;
     $('workspace-nav').hidden = false;
     $('header-title').textContent = `《${ws.book.title}》`;
@@ -1244,6 +1409,7 @@ async function openWorkspaceFile(relPath, {
         }
 
         if (revealInTree) ensureOutlineItemVisible(data.relPath);
+        updateDocumentWordCountUI();
         renderEditorPreview();
         if (!(state.outlineSearchMode === 'content' && state.outlineQuery.trim())) {
             renderOutlineTree();
@@ -1298,6 +1464,7 @@ function updateCurrentContentDraft(nextContent, { flashStart = -1, autoRemark = 
         $('edit-remark-input').value = autoRemark;
     }
     state.pendingFlashStart = flashStart;
+    updateDocumentWordCountUI();
     renderEditorPreview();
 }
 
@@ -1647,6 +1814,7 @@ async function saveCurrentFile() {
         $('file-dirty-badge').hidden = true;
         $('save-file-btn').disabled = true;
         $('edit-remark-input').value = '';
+        updateDocumentWordCountUI();
         renderEditorPreview();
         const chCount = Array.isArray(res.changes) ? res.changes.length : 0;
         if (res.snapshotPath) {
@@ -2713,13 +2881,19 @@ function bindEvents() {
     $('maximize-btn')?.addEventListener('click', () => api?.maximizeWindow?.());
     $('close-btn')?.addEventListener('click', () => api?.closeWindow?.());
     $('shelf-ambiance-btn')?.addEventListener('click', () => {
-        const nextDay = !document.body.classList.contains('bamboo-daylight');
-        document.body.classList.toggle('bamboo-daylight', nextDay);
-        if (!nextDay && document.body.classList.contains('light-theme')) {
-            document.body.classList.remove('light-theme');
-        }
-        localStorage.setItem('vcp_novel_bamboo_ambiance', nextDay ? 'daylight' : 'night');
-        syncAmbianceButton();
+        const idx = ALLOWED_UI_THEMES.indexOf(state.uiThemeMode);
+        const nextMode = ALLOWED_UI_THEMES[(idx + 1) % ALLOWED_UI_THEMES.length];
+        applyNovelUiThemeMode(nextMode);
+        const tips = {
+            vcp: '已切换为：跟随 VCPChat 当前主题（护眼纸面已同步开启）',
+            paper: '已切换为：暖纸护眼模式（低蓝光柔和米宣纸）',
+            'bamboo-night': '已切换为：竹轩幽夜模式',
+        };
+        toast(tips[nextMode] || '主题已切换');
+    });
+    $('open-vcp-themes-btn')?.addEventListener('click', () => {
+        if (state.uiThemeMode !== 'vcp') applyNovelUiThemeMode('vcp');
+        api?.openThemesWindow?.();
     });
     $('refresh-btn').addEventListener('click', () => {
         if (state.currentBookId) enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
@@ -2860,6 +3034,12 @@ function bindEvents() {
     $('outline-collapse-all-btn')?.addEventListener('click', collapseAllOutline);
     $('outline-expand-all-btn')?.addEventListener('click', expandAllOutline);
 
+    $('font-size-dec-btn')?.addEventListener('click', () => stepReaderFontSize(-FONT_SIZE_STEP));
+    $('font-size-inc-btn')?.addEventListener('click', () => stepReaderFontSize(FONT_SIZE_STEP));
+    $('font-size-label')?.addEventListener('click', () => {
+        applyReaderFontSize(FONT_SIZE_DEFAULT);
+        toast(`已恢复默认舒适字号 ${FONT_SIZE_DEFAULT}px`);
+    });
     document.querySelectorAll('.mode-btn[data-editor-mode]').forEach(btn => {
         btn.addEventListener('click', () => setEditorMode(btn.dataset.editorMode));
     });
@@ -2879,11 +3059,22 @@ function bindEvents() {
         applyBambooReaderMode();
     });
     $('markdown-preview')?.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            stepReaderFontSize(e.deltaY < 0 ? FONT_SIZE_STEP : -FONT_SIZE_STEP);
+            return;
+        }
         if (!state.bambooReaderMode) return;
         const preview = $('markdown-preview');
         if (!preview || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
         e.preventDefault();
         preview.scrollLeft -= e.deltaY;
+    }, { passive: false });
+    $('markdown-source')?.addEventListener('wheel', e => {
+        if (e.ctrlKey || e.metaKey) {
+            e.preventDefault();
+            stepReaderFontSize(e.deltaY < 0 ? FONT_SIZE_STEP : -FONT_SIZE_STEP);
+        }
     }, { passive: false });
 
     // 阅读模式下悬浮识别段标、双击或点击段落在原地改字
@@ -2943,6 +3134,7 @@ function bindEvents() {
         state.fileDirty = state.currentContent !== state.savedContent;
         $('file-dirty-badge').hidden = !state.fileDirty;
         $('save-file-btn').disabled = !state.fileDirty || state.fileReadonly;
+        updateDocumentWordCountUI();
         if (state.editorMode === 'split') renderEditorPreview();
         hideSelectionActionBar();
     });
@@ -3344,7 +3536,23 @@ function bindEvents() {
         bg.addEventListener('click', e => { if (e.target === bg) closeAllModals(); });
     });
     document.addEventListener('keydown', e => {
-        if (e.key === 'Escape') closeAllModals();
+        if (e.key === 'Escape') {
+            closeAllModals();
+            return;
+        }
+        if ((e.ctrlKey || e.metaKey) && state.currentBookId && state.activeSubview === 'files') {
+            if (e.key === '=' || e.key === '+') {
+                e.preventDefault();
+                stepReaderFontSize(FONT_SIZE_STEP, { announce: true });
+            } else if (e.key === '-' || e.key === '_') {
+                e.preventDefault();
+                stepReaderFontSize(-FONT_SIZE_STEP, { announce: true });
+            } else if (e.key === '0') {
+                e.preventDefault();
+                applyReaderFontSize(FONT_SIZE_DEFAULT);
+                toast(`已恢复默认字号 ${FONT_SIZE_DEFAULT}px`);
+            }
+        }
     });
 
     // 窗口重新可见/获焦时无冲突轻量刷新（方便同步惊鸿刚刚的写入）
@@ -3367,11 +3575,27 @@ document.addEventListener('DOMContentLoaded', async () => {
         document.body.innerHTML = '<p style="padding:24px">当前窗口未挂载小说书库 API，请从 VChat 托盘或侧栏应用打开。</p>';
         return;
     }
+    applyReaderFontSize(state.readerFontSize, { persist: false });
+    let themeReceived = false;
     try {
-        const settings = await api.loadSettings?.();
-        if (settings?.currentThemeMode) applyTheme(settings.currentThemeMode);
-        api.onThemeUpdated?.(applyTheme);
+        api.onThemeUpdated?.(theme => {
+            themeReceived = true;
+            applyTheme(theme);
+        });
+        api.onThemeStylesheetUpdated?.(revision => reloadVcpThemeStylesheet(revision));
+        const liveTheme = await api.getCurrentTheme?.();
+        if (!themeReceived && (liveTheme === 'light' || liveTheme === 'dark')) {
+            applyTheme(liveTheme);
+        } else {
+            const settings = await api.loadSettings?.();
+            if (!themeReceived && (settings?.currentThemeMode === 'light' || settings?.currentThemeMode === 'dark')) {
+                applyTheme(settings.currentThemeMode);
+            }
+        }
     } catch (_e) { /* ignore */ }
+    if ($('open-vcp-themes-btn') && typeof api.openThemesWindow === 'function') {
+        $('open-vcp-themes-btn').hidden = false;
+    }
     initAmbiance();
 
     bindEvents();

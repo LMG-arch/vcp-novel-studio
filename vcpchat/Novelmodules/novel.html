@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src * data: file:; frame-src 'self' file:;">
     <title>小说书库 · 藏书阁</title>
-    <link rel="stylesheet" href="../styles/themes.css">
+    <link id="vcp-theme-stylesheet" rel="stylesheet" href="../styles/themes.css">
     <link rel="stylesheet" href="novel.css">
     <script src="../vendor/marked.min.js"></script>
 </head>
@@ -27,7 +27,8 @@
         </nav>
 
         <div class="title-right">
-            <button id="shelf-ambiance-btn" class="tb-btn subtle" type="button" title="切换竹轩昼光（仿惊鸿原画水榭晨光）/ 月夜意境">昼轩晴岚</button>
+            <button id="shelf-ambiance-btn" class="tb-btn subtle" type="button" title="切换视觉主题：跟随 VCPChat / 暖纸护眼 / 竹轩幽夜">VCP主题</button>
+            <button id="open-vcp-themes-btn" class="tb-btn subtle" type="button" hidden title="打开 VCPChat 主题库切换整体配色方案">换肤</button>
             <button id="refresh-btn" class="icon-btn" type="button" title="刷新书库" aria-label="刷新书库">⟳</button>
             <span class="divider"></span>
             <button id="minimize-btn" class="icon-btn" type="button" title="最小化" aria-label="最小化">—</button>
@@ -284,10 +285,16 @@
                         <div class="editor-file-info">
                             <button id="expand-sidebar-btn" class="btn mini expand-sidebar-btn" type="button" hidden title="展开左侧目录大纲">» 目录</button>
                             <span id="current-file-path" class="file-path-pill">请选择左侧目录文件</span>
+                            <span id="doc-word-count-badge" class="word-count-pill" hidden title="当前打开文档字数统计">0 字</span>
                             <span id="file-dirty-badge" class="dirty-badge" hidden>未保存</span>
                             <span id="file-readonly-badge" class="readonly-badge" hidden>历史快照（只读）</span>
                         </div>
                         <div class="editor-actions">
+                            <div class="font-size-control" role="group" aria-label="阅读与编辑字体大小调节">
+                                <button id="font-size-dec-btn" class="font-step-btn" type="button" title="缩小字体 (Ctrl + -)" aria-label="缩小字体">A-</button>
+                                <button id="font-size-label" class="font-step-val" type="button" title="当前字体大小，点击恢复默认 18px (Ctrl + 0)">18px</button>
+                                <button id="font-size-inc-btn" class="font-step-btn" type="button" title="放大字体 (Ctrl + =)" aria-label="放大字体">A+</button>
+                            </div>
                             <button id="toggle-inline-edit-btn" class="btn mini reader-style-btn" type="button" title="开启后单击阅读段落即可原地改字（常规状态下也可双击段落或点悬浮笔标改写）">阅读直改</button>
                             <button id="toggle-bamboo-reader-btn" class="btn mini reader-style-btn" type="button" title="切换竹简竖列阅读排版（列项竖排）">简卷竖排</button>
                             <div class="mode-switch" role="group" aria-label="视图模式">
