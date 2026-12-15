@@ -8,6 +8,8 @@ const {
     NovelLibraryService,
     EDIT_MARKER_START,
     USER_EDIT_LOG_FILE,
+    TIMELINE_DATA_FILE,
+    normalizeTimelineData,
 } = require('../modules/services/novelLibraryService');
 const { NovelAgentChatService } = require('../modules/services/novelAgentChatService');
 const novelHandlers = require('../modules/ipc/novelHandlers');
@@ -385,5 +387,108 @@ test('NovelAgentChatService 自动置顶惊鸿人设并正确解析流式 SSE �
         assert.ok(capturedBody.messages[0].content.includes('{{惊鸿}}'));
     } finally {
         fs.rmSync(tmpBox, { recursive: true, force: true });
+    }
+});
+
+test('NovelLibraryService 自动兼容 mainAxis/darkLines/futureAnchors 等异构时间线结构并准确统计节点数', async () => {
+    const tmpRoot = createTempRoot();
+    try {
+        const svc = new NovelLibraryService({ rootDir: tmpRoot });
+        await svc.createBook({
+            title: '长夜编年史测试',
+            genre: '诡秘悬疑',
+            author: '作者',
+            withSampleData: false,
+        });
+
+        const altPayload = {
+            meta: { book: '长夜编年史测试', version: '2026-12-15' },
+            mainAxis: [
+                {
+                    id: 'hist_01',
+                    year: 1100,
+                    label: '古历秘契初立',
+                    type: '历史锚点',
+                    details: '远古盟誓形成源头。',
+                },
+                {
+                    id: 'ch01',
+                    year: 1349,
+                    date: '秋夜',
+                    label: '第01章《初入迷雾》',
+                    type: '主线节点',
+                    chapter: 1,
+                    pov: '林默',
+                    location: '雾港钟楼',
+                    keyEvents: ['收到神秘怀表', '初见守灯人'],
+                    characters: ['林默', '守灯人'],
+                    causality: '怀表共鸣 → 卷入雾港旧案',
+                },
+                {
+                    id: 'ch02_04',
+                    year: 1349,
+                    date: '三日后',
+                    label: '第02-04章《煤栈追索》',
+                    type: '主线节点',
+                    chapter: '2-4',
+                    location: '七号码头',
+                    keyEvents: ['查明账本暗记'],
+                    characters: ['林默'],
+                    causality: '破译暗记 → 锁定暗庄',
+                },
+            ],
+            darkLines: [
+                {
+                    id: 'dl_shadow',
+                    label: '黑夜暗桩线',
+                    nodes: ['ch01', 'ch03', 'ch02_04'],
+                    description: '林默暗查港口走私与守灯人背后旧誓。',
+                },
+            ],
+            futureAnchors: [
+                { year: 1358, label: '终幕决战启封' },
+            ],
+        };
+
+        await fs.promises.writeFile(
+            path.join(tmpRoot, '长夜编年史测试', TIMELINE_DATA_FILE),
+            JSON.stringify(altPayload, null, 2),
+            'utf8'
+        );
+
+        const books = await svc.listBooks();
+        const item = books.find(b => b.title === '长夜编年史测试');
+        assert.equal(item.timelineNodeCount, 5);
+
+        const ws = await svc.getBookWorkspace('长夜编年史测试');
+        assert.equal(ws.timeline.branches.length, 2);
+        assert.equal(ws.timeline.nodes.length, 5);
+
+        const ch1 = ws.timeline.nodes.find(n => n.id === 'ch01');
+        assert.equal(ch1.parentId, 'hist_01');
+        assert.equal(ch1.cause, '怀表共鸣');
+        assert.equal(ch1.outcome, '卷入雾港旧案');
+        assert.ok(ch1.description.includes('收到神秘怀表'));
+        assert.equal(ch1.chapterRef, '第1章');
+
+        const arc = ws.timeline.nodes.find(n => n.id === 'dl_shadow-arc');
+        assert.equal(arc.branchId, 'dl_shadow');
+        assert.equal(arc.parentId, 'ch01');
+        assert.equal(arc.mergeToId, 'ch02_04');
+        assert.ok(arc.characters.includes('林默'));
+
+        const fut = ws.timeline.nodes.find(n => n.timeLabel.includes('1358'));
+        assert.equal(fut.isMajor, true);
+        assert.equal(fut.parentId, 'ch02_04');
+
+        // 通用 { events: [...] } 兜底转换测试
+        const genericTl = normalizeTimelineData({
+            events: [{ id: 'e1', year: 2026, title: '星门重启', characters: ['周航'] }],
+        }, '星海档案');
+        assert.equal(genericTl.nodes.length, 1);
+        assert.equal(genericTl.nodes[0].title, '星门重启');
+        assert.equal(genericTl.nodes[0].timeLabel, '2026年');
+    } finally {
+        fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
 });

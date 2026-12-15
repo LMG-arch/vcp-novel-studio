@@ -419,10 +419,11 @@
                         <button id="tl-add-root-btn" class="btn mini" type="button">+ 新增主线节点</button>
                     </div>
                     <div class="tl-controls-right">
-                        <button id="tl-zoom-out" class="icon-btn small" type="button" title="缩小">－</button>
+                        <button id="tl-zoom-out" class="icon-btn small" type="button" title="缩小画布">－</button>
                         <span id="tl-zoom-label" class="zoom-label">100%</span>
-                        <button id="tl-zoom-in" class="icon-btn small" type="button" title="放大">＋</button>
-                        <button id="tl-fit-btn" class="btn mini" type="button">重置视野</button>
+                        <button id="tl-zoom-in" class="icon-btn small" type="button" title="放大画布">＋</button>
+                        <button id="tl-fit-all-btn" class="btn mini" type="button" title="自动缩放铺满画布以查看完整时间线">全览</button>
+                        <button id="tl-fit-btn" class="btn mini" type="button" title="恢复 100% 起点视野">100%</button>
                         <button id="tl-undo-btn" class="btn mini" type="button" disabled title="撤回上一步时间线改动（如误删或误改节点）">↩ 撤回</button>
                         <button id="tl-save-btn" class="btn primary" type="button" disabled>保存时间线</button>
                     </div>
@@ -435,7 +436,16 @@
                             <svg id="tl-edges" class="tl-edges"></svg>
                             <div id="tl-nodes" class="tl-nodes"></div>
                         </div>
-                        <div class="tl-hint">提示：按住空白处拖拽画布 · 滚轮缩放 · 点击节点可查看人物/前因后果并直接在线拉分支修改</div>
+                        <div id="tl-empty-state" class="tl-empty-state" hidden>
+                            <div class="tl-empty-icon">⏳</div>
+                            <h4 id="tl-empty-title">当前作品尚未建立时间线节点</h4>
+                            <p id="tl-empty-desc">你可以在此用思维导图梳理主线编年、人物轨迹与暗线分叉，保存后将同步写入 <code>03_时间线.md</code>。</p>
+                            <div class="tl-empty-actions">
+                                <button id="tl-empty-add-btn" class="btn primary mini" type="button">+ 新增主线节点</button>
+                                <button id="tl-empty-reset-btn" class="btn secondary mini" type="button" hidden>显示全部节点</button>
+                            </div>
+                        </div>
+                        <div class="tl-hint">提示：按住空白处拖拽画布 · 滚轮缩放（Shift+滚轮左右平移） · 点击节点可查看人物/前因后果并直接在线拉分支修改</div>
                     </div>
 
                     <aside id="tl-drawer" class="tl-drawer panel" hidden aria-label="时间节点详情编辑器">

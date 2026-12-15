@@ -207,10 +207,20 @@ button, input, select, textarea {
     -webkit-app-region: no-drag;
 }
 
+.title-left {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.title-right {
+    flex-shrink: 0;
+}
+
 .workspace-nav {
     display: flex;
     align-items: center;
     gap: 8px;
+    flex-shrink: 0;
     -webkit-app-region: no-drag;
 }
 
@@ -237,10 +247,25 @@ button, input, select, textarea {
     display: flex;
     flex-direction: column;
     line-height: 1.2;
+    min-width: 0;
+    overflow: hidden;
 }
 
-.title-stack .title { font-weight: 600; font-size: 14px; }
-.title-stack .subtitle { font-size: 11px; color: var(--nv-sub); }
+.title-stack .title {
+    font-weight: 600;
+    font-size: 14px;
+    max-width: 240px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.title-stack .subtitle {
+    font-size: 11px;
+    color: var(--nv-sub);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
 
 .tb-btn, .btn {
     border: 1px solid var(--nv-border);
@@ -2297,6 +2322,49 @@ body.novel-theme-paper .preview-mark-after {
     border-radius: 6px;
     border: 1px solid var(--nv-border);
     pointer-events: none;
+}
+
+.tl-empty-state {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 8;
+    max-width: 420px;
+    width: calc(100% - 40px);
+    padding: 24px 26px;
+    border-radius: 10px;
+    background: var(--nv-panel-solid);
+    border: 1px dashed var(--nv-border);
+    text-align: center;
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+}
+
+.tl-empty-state[hidden] { display: none; }
+
+.tl-empty-icon {
+    font-size: 28px;
+    margin-bottom: 8px;
+}
+
+.tl-empty-state h4 {
+    margin: 0 0 8px;
+    font-size: 15px;
+    color: var(--nv-text);
+}
+
+.tl-empty-state p {
+    margin: 0 0 14px;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: var(--nv-sub);
+}
+
+.tl-empty-actions {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
 }
 
 .tl-drawer {

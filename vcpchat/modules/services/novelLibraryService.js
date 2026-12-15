@@ -548,8 +548,224 @@ async function collectSubFiles(bookDir, subDirName, { maxDepth = 3 } = {}) {
     return { files, subDirs };
 }
 
+const ALT_BRANCH_COLORS = ['#6cd4ff', '#c9a4ff', '#4fd1a5', '#f59e6b', '#f28b9c', '#8fa8ff'];
+
+function formatYearDateLabel(year, dateStr, fallback) {
+    const parts = [];
+    if (year !== undefined && year !== null && String(year).trim()) {
+        const yStr = String(year).trim();
+        parts.push(/年$/.test(yStr) ? yStr : `${yStr}年`);
+    }
+    if (dateStr && String(dateStr).trim()) parts.push(String(dateStr).trim());
+    return parts.join(' · ') || fallback;
+}
+
+function formatChapterRefLabel(chapterVal) {
+    if (chapterVal === undefined || chapterVal === null) return '';
+    const s = String(chapterVal).trim();
+    if (!s) return '';
+    if (/第.*章/.test(s)) return s;
+    return `第${s}章`;
+}
+
+function resolveAxisNodeId(refId, mainNodes) {
+    const key = String(refId || '').trim();
+    if (!key) return null;
+    if (mainNodes.some(n => n.id === key)) return key;
+    const chMatch = key.match(/^ch(\d+)$/i);
+    if (chMatch) {
+        const targetNo = Number(chMatch[1]);
+        for (const n of mainNodes) {
+            const rangeMatch = String(n.id || '').match(/^ch(\d+)[_-](\d+)$/i);
+            if (rangeMatch) {
+                const start = Number(rangeMatch[1]);
+                const end = Number(rangeMatch[2]);
+                if (targetNo >= start && targetNo <= end) return n.id;
+            }
+        }
+    }
+    return null;
+}
+
+function convertStructuredTimelineFromRaw(data, bookTitle) {
+    const fallbackTitle = String(data?.meta?.book || data?.bookTitle || bookTitle || '未命名作品');
+    const branches = [
+        { id: 'main', name: '主线正史', type: 'main', color: '#d8b473' },
+    ];
+    const rawNodes = [];
+
+    const axisItems = Array.isArray(data?.mainAxis)
+        ? data.mainAxis
+        : Array.isArray(data?.events)
+            ? data.events
+            : Array.isArray(data?.timeline)
+                ? data.timeline
+                : [];
+
+    const mainAxisNodes = [];
+    let prevMainId = null;
+
+    axisItems.forEach((item, idx) => {
+        if (!item || typeof item !== 'object') return;
+        const id = String(item.id || `axis-${idx + 1}`);
+        const title = String(item.title || item.label || `节点 ${idx + 1}`);
+        const timeLabel = String(
+            item.timeLabel
+            || formatYearDateLabel(item.year, item.date, `阶段 ${idx + 1}`)
+        );
+        const typeStr = String(item.type || '');
+        const isMajor = Boolean(item.isMajor || /历史锚点|转折|高潮|里程碑/.test(typeStr));
+        const keyEvents = Array.isArray(item.keyEvents) ? item.keyEvents.map(v => String(v).trim()).filter(Boolean) : [];
+        const descParts = [];
+        if (item.pov) descParts.push(`视角：${String(item.pov).trim()}`);
+        if (item.details) descParts.push(String(item.details).trim());
+        if (keyEvents.length > 0) descParts.push(keyEvents.map(ev => `- ${ev}`).join('\n'));
+        if (item.description && !item.details) descParts.push(String(item.description).trim());
+
+        let cause = String(item.cause || '');
+        let outcome = String(item.outcome || '');
+        if (!cause && item.causality) {
+            const cText = String(item.causality).trim();
+            const arrowIdx = cText.indexOf('→');
+            if (arrowIdx > 0) {
+                cause = cText.slice(0, arrowIdx).trim();
+                if (!outcome) outcome = cText.slice(arrowIdx + 1).trim();
+            } else {
+                cause = cText;
+            }
+        }
+
+        const node = {
+            id,
+            title,
+            timeLabel,
+            location: String(item.location || ''),
+            branchId: 'main',
+            parentId: item.parentId ? String(item.parentId) : prevMainId,
+            mergeToId: item.mergeToId ? String(item.mergeToId) : null,
+            isMajor,
+            characters: Array.isArray(item.characters) ? item.characters.map(c => String(c).trim()).filter(Boolean) : [],
+            cause,
+            description: descParts.join('\n\n'),
+            outcome,
+            chapterRef: String(item.chapterRef || formatChapterRefLabel(item.chapter) || typeStr || ''),
+            updatedAt: String(item.updatedAt || data?.meta?.version || nowStamp()),
+        };
+        mainAxisNodes.push(node);
+        rawNodes.push(node);
+        prevMainId = id;
+    });
+
+    const futureItems = Array.isArray(data?.futureAnchors) ? data.futureAnchors : [];
+    futureItems.forEach((f, idx) => {
+        if (!f || typeof f !== 'object') return;
+        const id = String(f.id || `future-${idx + 1}`);
+        const node = {
+            id,
+            title: String(f.title || f.label || `远景锚点 ${idx + 1}`),
+            timeLabel: formatYearDateLabel(f.year, f.date, `远景 ${idx + 1}`),
+            location: String(f.location || ''),
+            branchId: 'main',
+            parentId: prevMainId,
+            mergeToId: null,
+            isMajor: true,
+            characters: Array.isArray(f.characters) ? f.characters.map(c => String(c).trim()).filter(Boolean) : [],
+            cause: '主线远景大纲锁定',
+            description: String(f.description || f.details || f.label || ''),
+            outcome: '远景大纲转折节点',
+            chapterRef: '远景锚点',
+            updatedAt: String(data?.meta?.version || nowStamp()),
+        };
+        rawNodes.push(node);
+        prevMainId = id;
+    });
+
+    const darkItems = Array.isArray(data?.darkLines) ? data.darkLines : [];
+    const knownChars = Array.from(new Set(mainAxisNodes.flatMap(n => n.characters || [])));
+    darkItems.forEach((dl, idx) => {
+        if (!dl || typeof dl !== 'object') return;
+        const branchId = String(dl.id || `shadow-${idx + 1}`);
+        const branchName = String(dl.label || dl.name || `暗线 ${idx + 1}`);
+        branches.push({
+            id: branchId,
+            name: branchName,
+            type: 'shadow',
+            color: String(dl.color || ALT_BRANCH_COLORS[idx % ALT_BRANCH_COLORS.length]),
+        });
+
+        const refs = Array.isArray(dl.nodes)
+            ? dl.nodes.map(ref => resolveAxisNodeId(ref, mainAxisNodes)).filter(Boolean)
+            : [];
+        const uniqueRefs = [];
+        for (const r of refs) {
+            if (!uniqueRefs.includes(r)) uniqueRefs.push(r);
+        }
+        const firstAnchor = uniqueRefs[0] || mainAxisNodes[0]?.id || null;
+        const lastAnchor = uniqueRefs.length > 1 ? uniqueRefs[uniqueRefs.length - 1] : null;
+        const desc = String(dl.description || '');
+        const matchedChars = knownChars.filter(c => c.length >= 2 && (desc.includes(c) || branchName.includes(c)));
+
+        rawNodes.push({
+            id: `${branchId}-arc`,
+            title: branchName,
+            timeLabel: uniqueRefs.length
+                ? `暗线脉络 · 共 ${uniqueRefs.length} 处交汇`
+                : '并行暗线',
+            location: '隐线与多方棋局',
+            branchId,
+            parentId: firstAnchor,
+            mergeToId: lastAnchor && lastAnchor !== firstAnchor ? lastAnchor : null,
+            isMajor: true,
+            characters: matchedChars,
+            cause: uniqueRefs.length ? `交汇节点：${Array.isArray(dl.nodes) ? dl.nodes.join(' → ') : uniqueRefs.join(' → ')}` : '',
+            description: desc,
+            outcome: lastAnchor ? `阶段合流至节点 ${lastAnchor}` : '',
+            chapterRef: Array.isArray(dl.nodes) && dl.nodes.length ? `${dl.nodes[0]} ~ ${dl.nodes[dl.nodes.length - 1]}` : '暗线追踪',
+            updatedAt: String(data?.meta?.version || nowStamp()),
+        });
+    });
+
+    if (branches.length === 1) {
+        branches.push(
+            { id: 'shadow', name: '暗线布局', type: 'shadow', color: '#6cd4ff' },
+            { id: 'whatif', name: '如果线（分支推演）', type: 'whatif', color: '#c9a4ff' },
+        );
+    }
+
+    return { bookTitle: fallbackTitle, branches, rawNodes };
+}
+
 function normalizeTimelineData(raw, bookTitle = '未命名作品') {
-    const data = raw && typeof raw === 'object' ? raw : {};
+    const data = Array.isArray(raw)
+        ? { events: raw }
+        : (raw && typeof raw === 'object' ? raw : {});
+
+    const hasStandardNodes = Array.isArray(data.nodes);
+    const hasAltStructured = !hasStandardNodes && (
+        Array.isArray(data.mainAxis)
+        || Array.isArray(data.events)
+        || Array.isArray(data.timeline)
+        || Array.isArray(data.darkLines)
+        || Array.isArray(data.futureAnchors)
+    );
+
+    if (hasAltStructured) {
+        const converted = convertStructuredTimelineFromRaw(data, bookTitle);
+        const validIds = new Set(converted.rawNodes.map(n => n.id));
+        const nodes = converted.rawNodes.map(n => ({
+            ...n,
+            parentId: n.parentId && n.parentId !== n.id && validIds.has(n.parentId) ? n.parentId : null,
+            mergeToId: n.mergeToId && n.mergeToId !== n.id && validIds.has(n.mergeToId) ? n.mergeToId : null,
+        }));
+        return {
+            version: 1,
+            bookTitle: converted.bookTitle,
+            updatedAt: String(data?.meta?.version || data?.updatedAt || nowStamp()),
+            branches: converted.branches,
+            nodes,
+        };
+    }
+
     const branches = Array.isArray(data.branches) && data.branches.length > 0
         ? data.branches.map((b, idx) => ({
             id: String(b.id || `branch-${idx + 1}`),
@@ -566,8 +782,8 @@ function normalizeTimelineData(raw, bookTitle = '未命名作品') {
     const rawNodes = Array.isArray(data.nodes)
         ? data.nodes.map((n, idx) => ({
             id: String(n.id || `node-${idx + 1}`),
-            title: String(n.title || '未命名事件'),
-            timeLabel: String(n.timeLabel || `节点 ${idx + 1}`),
+            title: String(n.title || n.label || '未命名事件'),
+            timeLabel: String(n.timeLabel || formatYearDateLabel(n.year, n.date, `节点 ${idx + 1}`)),
             location: String(n.location || ''),
             branchId: validBranchIds.has(String(n.branchId || '')) ? String(n.branchId) : branches[0].id,
             parentId: n.parentId ? String(n.parentId) : null,
@@ -1102,7 +1318,7 @@ class NovelLibraryService {
         const chapterCount = textChapters.length;
         const wordCount = chapterContents.reduce((sum, raw) => sum + countContentChars(stripRemarkBlockForCount(raw)), 0);
         const characterCount = charRes.files.filter(c => /\.(md|txt)$/i.test(c.name)).length;
-        const timelineNodeCount = Array.isArray(timelineRes?.nodes) ? timelineRes.nodes.length : 0;
+        const timelineNodeCount = timelineRes ? normalizeTimelineData(timelineRes, meta?.title || safeId).nodes.length : 0;
         const pendingEditCount = logMd ? parseEditLogs(logMd).filter(item => item.status === 'pending').length : 0;
         const updatedAt = meta?.updatedAt || stat.mtime.toISOString();
 
@@ -1673,5 +1889,6 @@ module.exports = {
     parseEditLogs,
     computeParagraphChanges,
     stripEditMarksSection,
+    normalizeTimelineData,
     renderTimelineMarkdown,
 };

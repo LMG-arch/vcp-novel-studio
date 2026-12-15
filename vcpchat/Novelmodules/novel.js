@@ -881,7 +881,12 @@ function showBookshelfView() {
     state.workspace = null;
     state.fileDirty = false;
     state.tlDirty = false;
+    state.tlSelectedId = null;
     state.tlUndoStack = [];
+    state.tlScale = 1;
+    state.tlPanX = 48;
+    state.tlPanY = 64;
+    if ($('tl-drawer')) $('tl-drawer').hidden = true;
     state.outlineQuery = '';
     state.outlineSearchMode = 'outline';
     state.contentSearchResult = null;
@@ -911,7 +916,12 @@ async function enterBookWorkspace(bookId, {
     if (!keepTab || !state.timeline) {
         state.timeline = structuredClone(ws.timeline);
         state.tlDirty = false;
+        state.tlSelectedId = null;
         state.tlUndoStack = [];
+        state.tlScale = 1;
+        state.tlPanX = 48;
+        state.tlPanY = 64;
+        if ($('tl-drawer')) $('tl-drawer').hidden = true;
     }
 
     $('view-bookshelf').hidden = true;
@@ -2021,7 +2031,67 @@ function renderTimelineView() {
     }
 
     applyTimelineTransform();
+    updateTimelineEmptyState(tl.nodes.length, visibleNodes.length);
     updateTimelineToolbarState();
+}
+
+function updateTimelineEmptyState(totalCount, visibleCount) {
+    const el = $('tl-empty-state');
+    if (!el) return;
+    if (visibleCount > 0) {
+        el.hidden = true;
+        return;
+    }
+    el.hidden = false;
+    const titleEl = $('tl-empty-title');
+    const descEl = $('tl-empty-desc');
+    const addBtn = $('tl-empty-add-btn');
+    const resetBtn = $('tl-empty-reset-btn');
+    if (totalCount === 0) {
+        if (titleEl) titleEl.textContent = '当前作品尚未建立时间线节点';
+        if (descEl) descEl.textContent = '点击下方按钮建立第一个时间节点，也可以从节点卡片拉出暗线、分支或合流回主线。';
+        if (addBtn) addBtn.hidden = false;
+        if (resetBtn) resetBtn.hidden = true;
+    } else {
+        if (titleEl) titleEl.textContent = '当前筛选条件下没有匹配节点';
+        if (descEl) descEl.textContent = `全书共有 ${totalCount} 个时间节点，可点击重置筛选条件查看完整脉络。`;
+        if (addBtn) addBtn.hidden = true;
+        if (resetBtn) resetBtn.hidden = false;
+    }
+}
+
+function fitAllTimelineView() {
+    const vp = $('tl-viewport');
+    const positions = state.tlNodePositions;
+    if (!vp || !positions || positions.size === 0) {
+        state.tlScale = 1;
+        state.tlPanX = 48;
+        state.tlPanY = 64;
+        applyTimelineTransform();
+        return;
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    const visibleIds = new Set(Array.from($('tl-nodes')?.children || []).map(el => el.dataset.nodeId).filter(Boolean));
+    positions.forEach((p, id) => {
+        if (visibleIds.size > 0 && !visibleIds.has(id)) return;
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x + p.width);
+        maxY = Math.max(maxY, p.y + p.height);
+    });
+    if (!Number.isFinite(minX)) return;
+    const vw = Math.max(320, vp.clientWidth - 72);
+    const vh = Math.max(240, vp.clientHeight - 96);
+    const contentW = Math.max(240, maxX - minX);
+    const contentH = Math.max(160, maxY - minY);
+    const scale = Math.max(0.12, Math.min(1.05, +(Math.min(vw / contentW, vh / contentH)).toFixed(2)));
+    state.tlScale = scale;
+    state.tlPanX = Math.round(36 - minX * scale + Math.max(0, (vw - contentW * scale) / 2));
+    state.tlPanY = Math.round(52 - minY * scale + Math.max(0, (vh - contentH * scale) / 2));
+    applyTimelineTransform();
 }
 
 function updateTimelineToolbarState() {
@@ -3428,8 +3498,17 @@ function bindEvents() {
     $('tl-drawer-close').addEventListener('click', () => { $('tl-drawer').hidden = true; state.tlSelectedId = null; renderTimelineView(); });
 
     $('tl-zoom-in').addEventListener('click', () => { state.tlScale = Math.min(1.8, +(state.tlScale + 0.12).toFixed(2)); applyTimelineTransform(); });
-    $('tl-zoom-out').addEventListener('click', () => { state.tlScale = Math.max(0.4, +(state.tlScale - 0.12).toFixed(2)); applyTimelineTransform(); });
+    $('tl-zoom-out').addEventListener('click', () => { state.tlScale = Math.max(0.12, +(state.tlScale - 0.1).toFixed(2)); applyTimelineTransform(); });
+    $('tl-fit-all-btn')?.addEventListener('click', fitAllTimelineView);
     $('tl-fit-btn').addEventListener('click', () => { state.tlScale = 1; state.tlPanX = 48; state.tlPanY = 64; applyTimelineTransform(); });
+    $('tl-empty-add-btn')?.addEventListener('click', () => addChildTimelineNode(null, state.timeline?.branches?.[0]?.id));
+    $('tl-empty-reset-btn')?.addEventListener('click', () => {
+        state.tlBranchFilter = 'all';
+        state.tlCharFilter = 'all';
+        state.tlMajorOnly = false;
+        if ($('tl-major-only')) $('tl-major-only').checked = false;
+        renderTimelineView();
+    });
 
     const viewport = $('tl-viewport');
     let panning = false;
@@ -3455,8 +3534,13 @@ function bindEvents() {
     });
     viewport.addEventListener('wheel', e => {
         e.preventDefault();
+        if (e.shiftKey) {
+            state.tlPanX -= e.deltaY;
+            applyTimelineTransform();
+            return;
+        }
         const delta = e.deltaY < 0 ? 0.08 : -0.08;
-        state.tlScale = Math.max(0.4, Math.min(1.8, +(state.tlScale + delta).toFixed(2)));
+        state.tlScale = Math.max(0.12, Math.min(1.8, +(state.tlScale + delta).toFixed(2)));
         applyTimelineTransform();
     }, { passive: false });
 
