@@ -952,20 +952,72 @@ body.bamboo-daylight .opening-book-pages {
 }
 
 .book-open-overlay.from-scroll .opening-book-pages {
-    background: linear-gradient(155deg, #272219 0%, #1a1712 60%, #14120e 100%);
+    background:
+        linear-gradient(180deg, transparent 54px, rgba(54, 88, 78, 0.55) 54px 58px, transparent 58px, transparent calc(100% - 58px), rgba(54, 88, 78, 0.55) calc(100% - 58px) calc(100% - 54px), transparent calc(100% - 54px)),
+        repeating-linear-gradient(90deg, rgba(164, 132, 76, 0.22) 0px, rgba(206, 176, 114, 0.14) 38px, rgba(58, 42, 18, 0.34) 41px, rgba(164, 132, 76, 0.22) 44px),
+        linear-gradient(155deg, #272117 0%, #1b1710 60%, #14110b 100%);
 }
 
 body.light-theme .book-open-overlay.from-scroll .opening-book-pages,
 body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
-    background: linear-gradient(155deg, #eee5cf 0%, #e4d8bb 60%, #efe7d2 100%);
+    background:
+        linear-gradient(180deg, transparent 54px, rgba(72, 108, 94, 0.36) 54px 58px, transparent 58px, transparent calc(100% - 58px), rgba(72, 108, 94, 0.36) calc(100% - 58px) calc(100% - 54px), transparent calc(100% - 54px)),
+        repeating-linear-gradient(90deg, rgba(212, 186, 128, 0.45) 0px, rgba(232, 211, 162, 0.52) 38px, rgba(140, 112, 64, 0.26) 41px, rgba(212, 186, 128, 0.45) 44px),
+        linear-gradient(155deg, #efe6d0 0%, #e5d8ba 60%, #f1e9d4 100%);
 }
 
 .opening-pages-inner {
-    opacity: 0.42;
+    opacity: 0.46;
     font-family: 'KaiTi', 'STKaiti', 'SimSun', serif;
     letter-spacing: 0.24em;
     font-size: 16px;
     color: var(--nv-sub);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+}
+
+.opening-pages-bookmeta {
+    display: none;
+}
+
+.book-open-overlay.from-scroll .opening-pages-inner {
+    opacity: 0.88;
+    flex-direction: row-reverse;
+    align-items: center;
+    gap: 24px;
+    padding: 26px 30px;
+    border: 1px solid rgba(201, 174, 122, 0.34);
+    background: rgba(20, 17, 12, 0.32);
+    border-radius: 6px;
+}
+
+body.light-theme .book-open-overlay.from-scroll .opening-pages-inner,
+body.bamboo-daylight .book-open-overlay.from-scroll .opening-pages-inner {
+    background: rgba(249, 244, 232, 0.58);
+    border-color: rgba(118, 90, 50, 0.28);
+}
+
+.book-open-overlay.from-scroll .opening-pages-bookmeta {
+    display: block;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    color: var(--nv-text);
+}
+
+.book-open-overlay.from-scroll .opening-pages-caption {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-size: 15px;
+    letter-spacing: 0.28em;
+    color: var(--nv-seal);
+    padding: 8px 4px;
+    border: 1px solid rgba(156, 56, 50, 0.5);
+    border-radius: 3px;
 }
 
 .opening-book-cover {
@@ -998,6 +1050,25 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
 }
 
 .opening-book-genre { font-size: 12px; opacity: 0.88; font-weight: 400; letter-spacing: 0.14em; }
+
+.book-open-overlay.from-scroll .opening-book-cover {
+    width: 112px;
+    margin-left: -56px;
+    border-radius: 14px 4px 4px 14px;
+    background:
+        linear-gradient(180deg, transparent 28px, var(--open-from, #385b54) 28px 36px, transparent 36px, transparent calc(100% - 36px), var(--open-to, #1c312d) calc(100% - 36px) calc(100% - 28px), transparent calc(100% - 28px)),
+        repeating-linear-gradient(90deg, #9d7d44 0px, #ebd7a6 9px, #6e5225 13px, #d0b172 15px, #ecd8a9 25px, #6d5024 27px);
+    color: #24190e;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    border: 1px solid #6b4f24;
+    padding: 44px 10px;
+}
+
+.book-open-overlay.from-scroll .opening-book-genre {
+    color: #8f2d28;
+    font-weight: 700;
+}
 
 /* ---------- 视图二：单书仓库工作区 ---------- */
 .subview { height: 100%; display: flex; gap: 12px; }
@@ -1410,6 +1481,19 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
 .dirty-badge { background: rgba(224, 168, 74, 0.22); color: var(--nv-warn); }
 .readonly-badge { background: var(--nv-code-bg); color: var(--nv-sub); }
 
+.editor-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.reader-style-btn.active {
+    background: var(--nv-accent);
+    color: var(--nv-accent-fg);
+    border-color: var(--nv-accent);
+    font-weight: 600;
+}
+
 .mode-switch {
     display: inline-flex;
     background: var(--nv-code-bg);
@@ -1459,6 +1543,57 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
     overflow-y: auto;
     line-height: 1.75;
     scrollbar-width: thin;
+}
+
+/* 可选「简卷竖排」阅读排版：每项如竹简刻字逐列右起左行、每列自有乌丝分隔绝不压字 */
+.markdown-preview.bamboo-vertical-reader {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 30px 36px;
+    line-height: 2.2;
+    letter-spacing: 0.08em;
+    font-family: 'KaiTi', 'STKaiti', 'SimSun', 'Microsoft YaHei UI', serif;
+    background:
+        linear-gradient(180deg, transparent 16px, rgba(72, 108, 94, 0.26) 16px 19px, transparent 19px, transparent calc(100% - 19px), rgba(72, 108, 94, 0.26) calc(100% - 19px) calc(100% - 16px), transparent calc(100% - 16px)),
+        radial-gradient(ellipse at 50% 45%, rgba(206, 178, 120, 0.08), transparent 72%),
+        var(--nv-code-bg);
+}
+
+.markdown-preview.bamboo-vertical-reader h1,
+.markdown-preview.bamboo-vertical-reader h2,
+.markdown-preview.bamboo-vertical-reader h3 {
+    margin: 0 0 0 18px;
+    padding-left: 12px;
+    border-left: 2px solid var(--nv-accent-warm);
+    color: var(--nv-accent-warm);
+}
+
+.markdown-preview.bamboo-vertical-reader p {
+    margin: 0 0 0 10px;
+    padding-left: 10px;
+    border-left: 1px dashed rgba(154, 120, 70, 0.22);
+    text-indent: 2em;
+}
+
+.markdown-preview.bamboo-vertical-reader ul,
+.markdown-preview.bamboo-vertical-reader ol {
+    margin: 0 0 0 14px;
+    padding-top: 18px;
+}
+
+.markdown-preview.bamboo-vertical-reader li {
+    margin-left: 8px;
+    padding-left: 10px;
+    border-left: 1px solid rgba(154, 120, 70, 0.18);
+}
+
+.markdown-preview.bamboo-vertical-reader blockquote {
+    margin: 0 12px;
+    padding: 12px 10px;
+    border-left: none;
+    border-top: 3px solid var(--nv-seal);
 }
 
 .markdown-preview table {
@@ -2378,46 +2513,129 @@ body.bamboo-daylight .book-open-overlay.from-scroll .opening-book-pages {
     height: 36px;
 }
 
-/* ==================== 古代竹简书桌陈列模式 ==================== */
-.desk-scholar-decor {
+/* ==================== 古代竹简书桌陈列模式（重塑全套木作书案与分片竖列竹简） ==================== */
+.desk-decor-left,
+.desk-scholar-decor,
+.desk-brass-corner,
+.desk-sun-bamboo-shadow,
+.desk-fore-apron {
     display: none;
-    position: absolute;
-    top: 16px;
-    right: 26px;
-    width: 240px;
     pointer-events: none;
-    z-index: 3;
-    opacity: 0.92;
 }
 
-.guofeng-cabinet.mode-bamboo-desk {
+.desk-decor-left {
+    position: absolute;
+    top: 6px;
+    left: 26px;
+    width: 196px;
+    height: 96px;
+    z-index: 3;
+}
+
+.desk-scholar-decor {
+    position: absolute;
+    top: 6px;
+    right: 26px;
+    width: 274px;
+    height: 96px;
+    z-index: 3;
+}
+
+.desk-sun-bamboo-shadow {
+    position: absolute;
+    inset: 0;
+    z-index: 1;
     background:
-        radial-gradient(ellipse at 25% 18%, rgba(216, 180, 115, 0.10), transparent 56%),
-        repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.015) 0 18px, rgba(0, 0, 0, 0.05) 18px 20px),
-        linear-gradient(170deg, #2b1d15 0%, #211610 55%, #18100c 100%);
-    border-color: #362419;
+        linear-gradient(126deg, rgba(255, 246, 212, 0.06) 0%, transparent 42%, rgba(0, 0, 0, 0.12) 100%),
+        repeating-linear-gradient(132deg, transparent 0 46px, rgba(18, 32, 26, 0.14) 46px 52px, transparent 52px 128px);
+}
+
+body.light-theme .desk-sun-bamboo-shadow,
+body.bamboo-daylight .desk-sun-bamboo-shadow {
+    background:
+        linear-gradient(126deg, rgba(255, 252, 232, 0.36) 0%, transparent 48%, rgba(84, 62, 36, 0.08) 100%),
+        repeating-linear-gradient(132deg, transparent 0 54px, rgba(58, 88, 66, 0.08) 54px 60px, transparent 60px 136px);
+}
+
+/* 四角镂空回纹包铜角饰 */
+.desk-brass-corner {
+    position: absolute;
+    width: 34px;
+    height: 34px;
+    z-index: 4;
+    border: 2px solid rgba(206, 174, 108, 0.62);
+    opacity: 0.78;
+}
+.desk-brass-corner::after {
+    content: "";
+    position: absolute;
+    inset: 5px;
+    border: 1px solid rgba(206, 174, 108, 0.45);
+}
+.desk-brass-corner.tl { top: 8px; left: 8px; border-right: none; border-bottom: none; border-top-left-radius: 3px; }
+.desk-brass-corner.tr { top: 8px; right: 8px; border-left: none; border-bottom: none; border-top-right-radius: 3px; }
+.desk-brass-corner.bl { bottom: 8px; left: 8px; border-right: none; border-top: none; border-bottom-left-radius: 3px; }
+.desk-brass-corner.br { bottom: 8px; right: 8px; border-left: none; border-top: none; border-bottom-right-radius: 3px; }
+.desk-brass-corner.tl::after { border-right: none; border-bottom: none; }
+.desk-brass-corner.tr::after { border-left: none; border-bottom: none; }
+.desk-brass-corner.bl::after { border-right: none; border-top: none; }
+.desk-brass-corner.br::after { border-left: none; border-top: none; }
+
+.guofeng-cabinet.mode-bamboo-desk {
+    display: flex;
+    flex-direction: column;
+    padding: 24px 28px 18px;
+    border: 12px solid #2d1c13;
+    border-bottom-width: 18px;
+    background:
+        radial-gradient(ellipse at 50% 42%, rgba(214, 176, 108, 0.11), transparent 64%),
+        repeating-linear-gradient(0deg, rgba(255, 236, 200, 0.016) 0 18px, rgba(0, 0, 0, 0.08) 18px 20px),
+        linear-gradient(178deg, #332117 0%, #261810 52%, #1a100b 100%);
     box-shadow:
-        inset 0 0 0 1px rgba(216, 180, 115, 0.28),
-        inset 0 28px 54px rgba(0, 0, 0, 0.28),
-        0 18px 44px rgba(0, 0, 0, 0.32);
+        inset 0 0 0 1px rgba(212, 178, 114, 0.34),
+        inset 0 0 0 6px rgba(32, 20, 14, 0.72),
+        inset 0 0 0 7px rgba(212, 178, 114, 0.18),
+        inset 0 26px 56px rgba(0, 0, 0, 0.36),
+        0 20px 46px rgba(0, 0, 0, 0.38);
 }
 
 body.light-theme .guofeng-cabinet.mode-bamboo-desk,
 body.bamboo-daylight .guofeng-cabinet.mode-bamboo-desk {
+    border-color: #6b482e;
     background:
-        radial-gradient(ellipse at 76% 18%, rgba(255, 250, 224, 0.48), transparent 58%),
-        repeating-linear-gradient(90deg, rgba(132, 92, 54, 0.04) 0 22px, rgba(96, 64, 34, 0.06) 22px 24px),
-        linear-gradient(170deg, #dfcfb4 0%, #d2bfa0 54%, #c4ad8b 100%);
-    border-color: #6b4c35;
+        radial-gradient(ellipse at 48% 36%, rgba(255, 250, 224, 0.56), transparent 66%),
+        repeating-linear-gradient(0deg, rgba(120, 78, 42, 0.045) 0 22px, rgba(84, 52, 24, 0.07) 22px 24px),
+        linear-gradient(178deg, #e1cfa9 0%, #d3bc92 54%, #c2a77b 100%);
+    box-shadow:
+        inset 0 0 0 1px rgba(132, 92, 52, 0.38),
+        inset 0 0 0 6px rgba(188, 158, 112, 0.42),
+        inset 0 0 0 7px rgba(122, 86, 46, 0.24),
+        inset 0 22px 44px rgba(102, 72, 38, 0.14),
+        0 18px 40px rgba(72, 48, 24, 0.22);
 }
 
 .guofeng-cabinet.mode-bamboo-desk .bamboo-blind,
 .guofeng-cabinet.mode-bamboo-desk .cabinet-window-lattice {
-    opacity: 0.22;
+    opacity: 0.14;
 }
 
-.guofeng-cabinet.mode-bamboo-desk .desk-scholar-decor {
+.guofeng-cabinet.mode-bamboo-desk .desk-decor-left,
+.guofeng-cabinet.mode-bamboo-desk .desk-scholar-decor,
+.guofeng-cabinet.mode-bamboo-desk .desk-brass-corner,
+.guofeng-cabinet.mode-bamboo-desk .desk-sun-bamboo-shadow {
     display: block;
+}
+
+.guofeng-cabinet.mode-bamboo-desk .desk-fore-apron {
+    display: flex;
+}
+
+.guofeng-cabinet.mode-bamboo-desk .cabinet-lintel {
+    margin: 14px 0 42px;
+}
+
+.guofeng-cabinet.mode-bamboo-desk .cabinet-lintel .lintel-beam {
+    max-width: 110px;
 }
 
 .bamboo-desk-grid {
@@ -2425,46 +2643,137 @@ body.bamboo-daylight .guofeng-cabinet.mode-bamboo-desk {
     z-index: 2;
     display: flex;
     flex-direction: column;
-    gap: 28px;
-    padding-top: 8px;
+    gap: 24px;
+    padding: 4px 0 16px;
 }
 
+/* 锦缎镶边竹编案席（含四隅压席镇角与细密竹席经纬暗纹） */
 .desk-mat-row {
     position: relative;
-    padding: 22px 24px 20px;
-    border-radius: 8px;
-    background: linear-gradient(180deg, rgba(232, 220, 194, 0.09), rgba(212, 198, 168, 0.04));
-    border: 1px solid rgba(201, 174, 122, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 245, 222, 0.10), 0 12px 26px rgba(0, 0, 0, 0.24);
+    padding: 24px 28px 22px;
+    border-radius: 6px;
+    background:
+        repeating-linear-gradient(90deg, rgba(224, 204, 162, 0.04) 0 8px, transparent 8px 10px),
+        repeating-linear-gradient(0deg, rgba(224, 204, 162, 0.03) 0 12px, rgba(0, 0, 0, 0.05) 12px 14px),
+        linear-gradient(180deg, rgba(36, 46, 42, 0.56), rgba(24, 32, 29, 0.68));
+    border: 4px solid #2b443e;
+    outline: 1px solid rgba(206, 174, 108, 0.34);
+    box-shadow:
+        inset 0 0 0 1px rgba(212, 184, 128, 0.22),
+        inset 0 8px 22px rgba(0, 0, 0, 0.28),
+        0 14px 28px rgba(0, 0, 0, 0.34);
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 22px 24px;
+    gap: 20px 18px;
 }
 
 body.light-theme .desk-mat-row,
 body.bamboo-daylight .desk-mat-row {
-    background: linear-gradient(180deg, rgba(249, 244, 232, 0.62), rgba(237, 229, 208, 0.52));
-    border-color: rgba(118, 92, 62, 0.22);
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 10px 22px rgba(64, 44, 24, 0.14);
+    background:
+        repeating-linear-gradient(90deg, rgba(162, 134, 86, 0.06) 0 8px, transparent 8px 10px),
+        repeating-linear-gradient(0deg, rgba(162, 134, 86, 0.05) 0 12px, rgba(122, 92, 52, 0.05) 12px 14px),
+        linear-gradient(180deg, rgba(244, 236, 214, 0.86), rgba(232, 221, 194, 0.78));
+    border-color: #3f6158;
+    outline-color: rgba(154, 120, 70, 0.42);
+    box-shadow:
+        inset 0 0 0 1px rgba(154, 120, 70, 0.28),
+        inset 0 6px 16px rgba(112, 82, 42, 0.12),
+        0 12px 24px rgba(64, 44, 24, 0.18);
 }
+
+/* 席面四角黄铜压席角 */
+.desk-mat-row::before,
+.desk-mat-row::after {
+    content: "";
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    background: linear-gradient(135deg, #d7be84, #8c6d38);
+    border: 1px solid rgba(54, 38, 16, 0.6);
+    border-radius: 2px;
+    pointer-events: none;
+}
+.desk-mat-row::before { top: -3px; left: -3px; }
+.desk-mat-row::after { top: -3px; right: -3px; }
 
 .desk-mat-label {
     position: absolute;
     right: 16px;
-    bottom: 8px;
+    bottom: 7px;
     font-family: 'KaiTi', 'STKaiti', serif;
     font-size: 11px;
-    letter-spacing: 0.16em;
-    color: rgba(216, 194, 152, 0.56);
+    letter-spacing: 0.18em;
+    padding: 1px 7px;
+    border-radius: 2px;
+    border: 1px solid rgba(206, 174, 108, 0.28);
+    color: rgba(226, 206, 164, 0.76);
+    background: rgba(18, 24, 22, 0.45);
     pointer-events: none;
 }
 
 body.light-theme .desk-mat-label,
 body.bamboo-daylight .desk-mat-label {
-    color: rgba(94, 72, 48, 0.55);
+    color: rgba(74, 54, 34, 0.78);
+    background: rgba(250, 245, 232, 0.72);
+    border-color: rgba(132, 98, 56, 0.34);
 }
 
+/* 下案沿文房实景底带（避免桌面空旷） */
+.desk-fore-apron {
+    position: relative;
+    z-index: 2;
+    margin-top: auto;
+    padding-top: 12px;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    border-top: 1px solid rgba(206, 174, 108, 0.18);
+}
+
+.desk-fore-left {
+    width: 240px;
+    height: 62px;
+    opacity: 0.92;
+}
+
+.desk-fore-right {
+    width: 210px;
+    height: 62px;
+    opacity: 0.92;
+}
+
+.desk-fore-center {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding-bottom: 10px;
+    opacity: 0.74;
+}
+
+.fore-rail {
+    flex: 1;
+    max-width: 120px;
+    height: 1px;
+    background: linear-gradient(90deg, transparent, rgba(206, 174, 108, 0.55), transparent);
+}
+
+.fore-inscription {
+    font-family: 'KaiTi', 'STKaiti', serif;
+    font-size: 11.5px;
+    letter-spacing: 0.26em;
+    color: rgba(212, 186, 134, 0.72);
+    white-space: nowrap;
+}
+
+body.light-theme .fore-inscription,
+body.bamboo-daylight .fore-inscription {
+    color: rgba(88, 64, 38, 0.72);
+}
+
+/* -------------------- 竹简卷与全列项竖排分片阵 -------------------- */
 .bamboo-scroll-item {
     position: relative;
     display: inline-flex;
@@ -2474,62 +2783,98 @@ body.bamboo-daylight .desk-mat-label {
     transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), filter 0.24s ease;
     outline: none;
     z-index: 2;
+    /* 默认火烤蜜蜡老竹色 */
+    --b-hi: #eedbb0;
+    --b-mid: #d3b476;
+    --b-lo: #a68549;
+    --b-edge: #6f5224;
+    --b-node: rgba(78, 56, 22, 0.42);
+}
+
+.bamboo-scroll-item.slip-jade {
+    --b-hi: #dfe0b8;
+    --b-mid: #bebf8a;
+    --b-lo: #8c9159;
+    --b-edge: #585c30;
+    --b-node: rgba(58, 66, 32, 0.40);
+}
+
+.bamboo-scroll-item.slip-aged {
+    --b-hi: #e2be8f;
+    --b-mid: #be9059;
+    --b-lo: #8a6032;
+    --b-edge: #593b1a;
+    --b-node: rgba(66, 40, 14, 0.44);
 }
 
 .bamboo-scroll-item:hover,
 .bamboo-scroll-item:focus-visible {
-    transform: rotate(0deg) translateY(-10px) scale(1.03);
-    z-index: 12;
+    transform: rotate(0deg) translateY(-10px) scale(1.025);
+    z-index: 16;
 }
 
-/* 左侧已成卷竹筒本体（竹片圆束 + 三道韦编丝带 + 竖排题签） */
+/* 左侧已收束竹简卷轴（立面圆卷弧影 + 上下双道韦编 + 题铭竹片） */
 .bamboo-roll-bundle {
     position: relative;
-    width: 82px;
-    height: 196px;
-    border-radius: 10px 4px 4px 10px;
+    width: 78px;
+    height: 198px;
+    border-radius: 12px 3px 3px 12px;
     background:
         repeating-linear-gradient(
             90deg,
-            #c6ab77 0px,
-            #dcc493 7px,
-            #967b4c 10px,
-            #cbb07b 11px,
-            #b89b66 19px,
-            #7e643a 20px
+            var(--b-lo) 0px,
+            var(--b-hi) 8px,
+            var(--b-edge) 11px,
+            var(--b-mid) 13px,
+            var(--b-hi) 22px,
+            var(--b-edge) 24px
         );
-    border: 1px solid rgba(72, 54, 28, 0.65);
+    border: 1px solid var(--b-edge);
     box-shadow:
-        inset 3px 0 8px rgba(255, 246, 218, 0.32),
-        inset -4px 0 10px rgba(48, 34, 16, 0.45),
-        4px 12px 20px rgba(0, 0, 0, 0.42);
+        inset 5px 0 12px rgba(255, 246, 218, 0.36),
+        inset -5px 0 12px rgba(42, 28, 10, 0.48),
+        5px 12px 22px rgba(0, 0, 0, 0.44);
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     z-index: 2;
+    flex-shrink: 0;
 }
 
-/* 竹节横纹 */
+/* 左侧卷芯断面轮廓与天然竹节 */
 .bamboo-roll-bundle::before {
     content: "";
     position: absolute;
-    inset: 44px 0 44px;
-    border-top: 2px solid rgba(76, 56, 28, 0.42);
-    border-bottom: 2px solid rgba(76, 56, 28, 0.42);
+    inset: 46px 0 46px;
+    border-top: 2px solid var(--b-node);
+    border-bottom: 2px solid var(--b-node);
     pointer-events: none;
 }
 
-/* 两道编联丝绳“韦编” + 主题色玉扣结 */
+.bamboo-roll-bundle::after {
+    content: "";
+    position: absolute;
+    top: -4px;
+    left: 6px;
+    width: 18px;
+    height: 8px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 60%, var(--b-hi), var(--b-edge));
+    border: 1px solid var(--b-edge);
+    opacity: 0.85;
+}
+
+/* 上下两道编联丝绳“韦编” + 主题色玉扣与垂穗 */
 .bamboo-cord {
     position: absolute;
     left: -2px;
     right: -2px;
     height: 7px;
     background: linear-gradient(180deg, var(--book-from, #385b54), var(--book-to, #1c312d));
-    border-top: 1px solid rgba(255, 245, 224, 0.35);
-    border-bottom: 1px solid rgba(0, 0, 0, 0.45);
-    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.3);
+    border-top: 1px solid rgba(255, 245, 224, 0.38);
+    border-bottom: 1px solid rgba(0, 0, 0, 0.48);
+    box-shadow: 0 2px 4px rgba(0, 0, 0, 0.34);
     z-index: 3;
 }
 .bamboo-cord.top { top: 22px; }
@@ -2537,14 +2882,26 @@ body.bamboo-daylight .desk-mat-label {
 
 .bamboo-cord-knot {
     position: absolute;
-    right: 6px;
+    right: 7px;
     top: -3px;
     width: 11px;
     height: 11px;
     border-radius: 50%;
     background: var(--book-accent, #d3bd8e);
-    border: 1px solid rgba(54, 38, 18, 0.6);
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.36);
+    border: 1px solid rgba(54, 38, 18, 0.65);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
+}
+
+.bamboo-cord.bottom .bamboo-cord-knot::after {
+    content: "";
+    position: absolute;
+    left: 4px;
+    top: 10px;
+    width: 2px;
+    height: 10px;
+    background: var(--book-accent, #d3bd8e);
+    border-radius: 0 0 2px 2px;
+    opacity: 0.85;
 }
 
 .bamboo-slip-tag {
@@ -2558,7 +2915,7 @@ body.bamboo-daylight .desk-mat-label {
     color: var(--nv-slip-ink);
     border: 1px solid var(--book-accent, #9a7846);
     border-radius: 2px;
-    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.32);
+    box-shadow: inset 0 0 0 1px rgba(154, 120, 70, 0.25), 0 3px 8px rgba(0, 0, 0, 0.32);
     writing-mode: vertical-rl;
     text-orientation: upright;
     font-family: 'KaiTi', 'STKaiti', 'SimSun', serif;
@@ -2576,10 +2933,13 @@ body.bamboo-daylight .desk-mat-label {
     bottom: 34px;
     right: 4px;
     z-index: 5;
-    padding: 1px 4px;
+    padding: 2px 3px;
     border-radius: 2px;
+    writing-mode: vertical-rl;
+    text-orientation: upright;
     font-family: 'KaiTi', 'STKaiti', serif;
     font-size: 9px;
+    letter-spacing: 0.06em;
     color: #fff8ed;
     background: var(--nv-seal);
     border: 1px solid rgba(255, 224, 184, 0.45);
@@ -2601,81 +2961,157 @@ body.bamboo-daylight .desk-mat-label {
     transform: rotate(-6deg);
 }
 
-/* 右侧微露竹简片尾：悬停时舒展滑开显示书况与简介 */
+/* 右侧逐片分离的竹简展列区（静止露右端两片列项，悬停向右滑出全幅多片列项竹简） */
 .bamboo-scroll-tail {
-    width: 48px;
-    height: 184px;
+    width: 62px;
+    height: 196px;
     margin-left: -4px;
-    padding: 16px 10px 14px 12px;
-    border-radius: 0 6px 6px 0;
-    background:
-        repeating-linear-gradient(
-            90deg,
-            #d4ba84 0px,
-            #e2cc9b 11px,
-            #9c804e 13px,
-            #d4ba84 14px
-        );
-    border: 1px solid rgba(78, 58, 28, 0.52);
-    border-left: none;
-    box-shadow: 6px 10px 18px rgba(0, 0, 0, 0.34);
-    color: #2b2116;
     display: flex;
-    flex-direction: column;
-    justify-content: space-between;
+    justify-content: flex-end;
+    align-items: stretch;
     overflow: hidden;
-    transition: width 0.28s cubic-bezier(0.22, 1, 0.36, 1), padding 0.24s ease;
+    transition: width 0.30s cubic-bezier(0.22, 1, 0.36, 1);
     position: relative;
     z-index: 1;
 }
 
 .bamboo-scroll-item:hover .bamboo-scroll-tail,
 .bamboo-scroll-item:focus-visible .bamboo-scroll-tail {
-    width: 146px;
-    padding: 16px 12px 14px 14px;
+    width: var(--tail-open-w, 186px);
 }
 
-.bamboo-tail-info {
-    opacity: 0;
-    transform: translateX(-6px);
-    transition: opacity 0.2s ease 0.05s, transform 0.2s ease 0.05s;
+.bamboo-slips-track {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: stretch;
+    gap: 3px;
+    padding-left: 6px;
+    height: 196px;
+}
+
+/* 单根独立物理竹片（弧面截面、中段天然竹节、上下连贯韦编绳、内部单列竖字） */
+.bamboo-slip-col {
+    position: relative;
+    width: 26px;
+    flex: 0 0 26px;
+    height: 196px;
+    border-radius: 3px;
+    padding: 31px 2px 30px;
+    background: linear-gradient(90deg, var(--b-lo) 0%, var(--b-hi) 32%, var(--b-mid) 74%, var(--b-edge) 100%);
+    border: 1px solid var(--b-edge);
+    box-shadow: 2px 6px 12px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 248, 224, 0.4);
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    height: 100%;
-    min-width: 118px;
-}
-
-.bamboo-scroll-item:hover .bamboo-tail-info,
-.bamboo-scroll-item:focus-visible .bamboo-tail-info {
-    opacity: 1;
-    transform: translateX(0);
-}
-
-.bamboo-tail-stats {
-    font-size: 11px;
-    font-weight: 700;
-    color: #3f2b16;
-    border-bottom: 1px dashed rgba(78, 56, 28, 0.36);
-    padding-bottom: 4px;
-}
-
-.bamboo-tail-summary {
-    font-size: 11px;
-    line-height: 1.5;
-    color: #3a2d1e;
+    align-items: center;
+    justify-content: flex-start;
     overflow: hidden;
-    display: -webkit-box;
-    -webkit-line-clamp: 4;
-    -webkit-box-orient: vertical;
 }
 
-.bamboo-tail-cta {
-    margin-top: auto;
+/* 每片竹简的天然竹节横痕 */
+.bamboo-slip-col::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: var(--node-y, 48%);
+    height: 2px;
+    background: var(--b-node);
+    box-shadow: 0 1px 0 rgba(255, 246, 218, 0.25);
+    pointer-events: none;
+}
+
+/* 与卷轴上下韦编精确对齐的双向编绳 */
+.bamboo-slip-col::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(180deg, transparent 21px, var(--book-from, #385b54) 21px 26px, transparent 26px),
+        linear-gradient(180deg, transparent calc(100% - 27px), var(--book-to, #1c312d) calc(100% - 27px) calc(100% - 22px), transparent calc(100% - 22px));
+    pointer-events: none;
+    opacity: 0.92;
+}
+
+/* 简首微缩朱印列标 */
+.slip-col-head {
+    position: relative;
+    z-index: 2;
     font-family: 'KaiTi', 'STKaiti', serif;
-    font-size: 11px;
+    font-size: 9px;
+    line-height: 1;
+    padding: 2px 2px 1px;
+    margin-bottom: 4px;
+    border-radius: 2px;
+    border: 1px solid rgba(154, 46, 42, 0.6);
+    color: #942925;
+    background: rgba(255, 248, 232, 0.45);
+    flex-shrink: 0;
+}
+
+.bamboo-slip-col.is-empty-slip .slip-col-head {
+    opacity: 0.45;
+}
+
+/* 简身乌丝竖排字列（严格一简一列、从上至下竖书） */
+.slip-ink-col {
+    position: relative;
+    z-index: 2;
+    flex: 1;
+    width: 20px;
+    border-left: 1px solid rgba(86, 62, 28, 0.14);
+    border-right: 1px solid rgba(86, 62, 28, 0.14);
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    font-family: 'KaiTi', 'STKaiti', 'SimSun', serif;
+    font-size: 11.5px;
+    font-weight: 600;
+    line-height: 18px;
+    letter-spacing: 0.08em;
+    color: #21170e;
+    text-shadow: 0 1px 0 rgba(255, 246, 222, 0.42);
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    padding-top: 2px;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+/* 简身内数字/英文字母纵中横紧凑排版 */
+.slip-num {
+    text-combine-upright: all;
+    font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+    font-size: 9.5px;
     font-weight: 700;
-    color: var(--nv-seal);
+    letter-spacing: -0.04em;
+    color: #462e16;
+    display: inline-block;
+    transform: scaleX(0.9);
+}
+
+.bamboo-slip-col.slip-meta .slip-ink-col {
+    color: #3a2713;
+    font-size: 11.5px;
+}
+
+.bamboo-slip-col.slip-action {
+    background: linear-gradient(90deg, var(--b-mid) 0%, #f2e1b6 36%, var(--b-hi) 76%, var(--b-edge) 100%);
+}
+
+.bamboo-slip-col.slip-action .slip-col-head {
+    background: var(--nv-seal);
+    color: #fff6e6;
+    border-color: rgba(255, 224, 178, 0.6);
+}
+
+.bamboo-slip-col.slip-action .slip-ink-col {
+    color: #8b2824;
+    font-weight: 700;
+    letter-spacing: 0.16em;
+}
+
+.bamboo-scroll-item:hover .bamboo-slip-col.slip-action {
+    box-shadow: 0 0 0 1px rgba(216, 176, 98, 0.65), 2px 6px 14px rgba(0, 0, 0, 0.36);
 }
 
 /* ==================== 自定义封面选择器 ==================== */

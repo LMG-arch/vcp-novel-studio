@@ -7,6 +7,7 @@ const api = window.utilityAPI || window.electronAPI;
 const STORAGE_KEYS = {
     ambiance: 'vcp_novel_bamboo_ambiance',
     shelfViewMode: 'vcp_novel_shelf_view_mode',
+    bambooReaderMode: 'vcp_novel_bamboo_reader_mode',
     sidebarCollapsed: 'vcp_novel_sidebar_collapsed',
     collapsedGroups: 'vcp_novel_collapsed_groups',
     collapsedVolumes: 'vcp_novel_collapsed_volumes',
@@ -34,6 +35,7 @@ const state = {
     shelfQuery: '',
     shelfGenre: 'all',
     shelfViewMode: localStorage.getItem(STORAGE_KEYS.shelfViewMode) === 'desk' ? 'desk' : 'cabinet',
+    bambooReaderMode: localStorage.getItem(STORAGE_KEYS.bambooReaderMode) === '1',
     nbCoverDataUrl: null,
     emCoverMode: 'keep', // keep | upload | reset
     emCoverDataUrl: null,
@@ -272,11 +274,58 @@ function readCoverImageFile(file) {
     });
 }
 
+function tokenizeBambooGlyphs(text) {
+    const tokens = [];
+    const str = String(text || '').replace(/\s+/g, '');
+    const re = /\d+(?:\.\d+)?|[a-zA-Z]{1,3}|./gu;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+        const part = m[0];
+        const isCombine = part.length > 1 || /^[0-9a-zA-Z]+$/.test(part);
+        tokens.push({ raw: part, isCombine });
+    }
+    return tokens;
+}
+
+function formatBambooTokenHtml(token) {
+    const safe = escapeHtml(token.raw);
+    return token.isCombine ? `<span class="slip-num">${safe}</span>` : safe;
+}
+
+function formatBambooInlineText(text, maxGlyphs = 8) {
+    const tokens = tokenizeBambooGlyphs(text).slice(0, maxGlyphs);
+    return tokens.map(formatBambooTokenHtml).join('');
+}
+
+function sliceBambooSummaryCols(text, glyphsPerSlip = 8, maxSlips = 3) {
+    const tokens = tokenizeBambooGlyphs(text);
+    if (!tokens.length) return [];
+    const maxTotal = glyphsPerSlip * maxSlips;
+    const truncated = tokens.length > maxTotal;
+    const clipped = truncated ? [...tokens.slice(0, maxTotal - 1), { raw: '…', isCombine: false }] : tokens;
+    const cols = [];
+    for (let i = 0; i < clipped.length; i += glyphsPerSlip) {
+        cols.push(clipped.slice(i, i + glyphsPerSlip).map(formatBambooTokenHtml).join(''));
+    }
+    return cols;
+}
+
+function buildBambooSlipHtml({ head, html, cls = '', nodeY = '48%' }) {
+    return `
+        <div class="bamboo-slip-col ${cls}" style="--node-y:${nodeY}">
+            ${head ? `<span class="slip-col-head">${escapeHtml(head)}</span>` : ''}
+            <div class="slip-ink-col">${html}</div>
+        </div>
+    `;
+}
+
 function renderBambooDesk(grid, filtered) {
     grid.className = 'bamboo-desk-grid';
     const perMat = Math.max(2, Math.floor(((grid.clientWidth || 900) - 64) / 172));
-    const tilts = [-2.2, 1.4, -0.9, 1.9, -1.6, 0.8];
+    const tilts = [-2.0, 1.3, -0.9, 1.8, -1.5, 0.8];
     const offsets = [0, 5, -3, 6, 2, -2];
+    const bambooTones = ['slip-amber', 'slip-jade', 'slip-aged'];
+    const nodeOffsets = ['44%', '52%', '47%', '55%', '43%', '50%'];
     const matLabels = ['案头左席', '晴窗中席', '砚边清席', '竹影后席'];
 
     for (let rowIdx = 0, i = 0; i < filtered.length; i += perMat, rowIdx++) {
@@ -286,8 +335,9 @@ function renderBambooDesk(grid, filtered) {
 
         chunk.forEach((book, idx) => {
             const pal = resolveBookPalette(book);
+            const toneCls = bambooTones[(i + idx) % bambooTones.length];
             const item = document.createElement('div');
-            item.className = 'bamboo-scroll-item';
+            item.className = `bamboo-scroll-item ${toneCls}`;
             item.tabIndex = 0;
             item.setAttribute('role', 'button');
             item.setAttribute('aria-label', `展卷打开小说《${book.title}》`);
@@ -301,6 +351,48 @@ function renderBambooDesk(grid, filtered) {
                 ? `<div class="bamboo-cover-medallion" style="background-image:url('${escapeHtml(book.coverImageUrl)}')" title="自定义封面画签"></div>`
                 : '';
 
+            // 严格“一简一列、右起左行”竹简列项排版：绝不横排成书页
+            const summaryText = (book.summary || '').trim() || '暂未题写简介，点击展卷入库可补全档案。';
+            const summaryCols = sliceBambooSummaryCols(summaryText, 9, 4);
+            const authorLabel = `${(book.author || '自著').trim()}·${(book.status || '连载').trim()}`;
+            const scaleLabel = `${Number(book.chapterCount) || 0}章·${formatCompactWords(book.wordCount)}`;
+
+            const slips = [];
+            slips.push({
+                head: '著',
+                html: formatBambooInlineText(authorLabel, 9),
+                cls: 'slip-meta',
+            });
+            // 古简多列简介按右起左行流向放入：最右端 summaryCols[0] 挂「旨」标，往左顺接续简
+            for (let s = summaryCols.length - 1; s >= 0; s--) {
+                slips.push({
+                    head: s === 0 ? '旨' : '续',
+                    html: summaryCols[s],
+                    cls: 'slip-summary',
+                });
+            }
+            // 最右两片静止时始终微露在竹轴右缘：卷帙规模列 + 朱砂启卷列
+            slips.push({
+                head: '帙',
+                html: formatBambooInlineText(scaleLabel, 9),
+                cls: 'slip-stats',
+            });
+            slips.push({
+                head: '启',
+                html: '展卷入库',
+                cls: 'slip-action',
+            });
+
+            const openTailWidth = slips.length * 26 + Math.max(0, slips.length - 1) * 3 + 10;
+            item.style.setProperty('--tail-open-w', `${openTailWidth}px`);
+
+            const slipsHtml = slips
+                .map((slip, sIdx) => buildBambooSlipHtml({
+                    ...slip,
+                    nodeY: nodeOffsets[(idx + sIdx) % nodeOffsets.length],
+                }))
+                .join('');
+
             item.innerHTML = `
                 <div class="bamboo-roll-bundle">
                     ${medallionHtml}
@@ -310,10 +402,8 @@ function renderBambooDesk(grid, filtered) {
                     <div class="bamboo-cord bottom"><span class="bamboo-cord-knot"></span></div>
                 </div>
                 <div class="bamboo-scroll-tail">
-                    <div class="bamboo-tail-info">
-                        <div class="bamboo-tail-stats">${book.chapterCount}章 · ${formatCompactWords(book.wordCount)}</div>
-                        <div class="bamboo-tail-summary">${escapeHtml(book.summary || '暂未填写简介，点击展卷可立即进入编辑。')}</div>
-                        <div class="bamboo-tail-cta">点击展卷入库 →</div>
+                    <div class="bamboo-slips-track">
+                        ${slipsHtml}
                     </div>
                 </div>
             `;
@@ -487,8 +577,11 @@ async function openBookWithFlip(book, sourceEl = null) {
 
     $('opening-book-title').textContent = `《${book.title}》`;
     $('opening-book-genre').textContent = `${book.genre || '典籍'} · ${book.chapterCount} 章`;
+    if ($('opening-pages-bookmeta')) {
+        $('opening-pages-bookmeta').textContent = `《${book.title}》`;
+    }
     if ($('opening-pages-caption')) {
-        $('opening-pages-caption').textContent = state.shelfViewMode === 'desk' ? '展简铺席…' : '翻卷入库…';
+        $('opening-pages-caption').textContent = state.shelfViewMode === 'desk' ? '展简铺席' : '翻卷入库…';
     }
 
     // 1. 单序列一体 GPU 全屏展页与掀封动画（飞出 -> 占满全屏 -> 原地无缝融出，绝不接力第二段导致卡顿）
@@ -1146,18 +1239,27 @@ async function openWorkspaceFile(relPath, {
     }
 }
 
+function applyBambooReaderMode() {
+    const preview = $('markdown-preview');
+    const btn = $('toggle-bamboo-reader-btn');
+    if (preview) preview.classList.toggle('bamboo-vertical-reader', Boolean(state.bambooReaderMode));
+    if (btn) btn.classList.toggle('active', Boolean(state.bambooReaderMode));
+}
+
 function setEditorMode(mode) {
     state.editorMode = mode;
     const body = $('editor-body');
     body.className = `editor-body mode-${mode}`;
-    document.querySelectorAll('.mode-btn').forEach(btn => {
+    document.querySelectorAll('.mode-btn[data-editor-mode]').forEach(btn => {
         btn.classList.toggle('active', btn.dataset.editorMode === mode);
     });
+    applyBambooReaderMode();
     if (mode !== 'edit') renderEditorPreview();
 }
 
 function renderEditorPreview() {
     const preview = $('markdown-preview');
+    applyBambooReaderMode();
     if (state.activeFilePath && /\.json$/i.test(state.activeFilePath)) {
         preview.innerHTML = `<pre>${escapeHtml(state.currentContent)}</pre>`;
     } else {
@@ -2252,9 +2354,23 @@ function bindEvents() {
     $('outline-collapse-all-btn')?.addEventListener('click', collapseAllOutline);
     $('outline-expand-all-btn')?.addEventListener('click', expandAllOutline);
 
-    document.querySelectorAll('.mode-btn').forEach(btn => {
+    document.querySelectorAll('.mode-btn[data-editor-mode]').forEach(btn => {
         btn.addEventListener('click', () => setEditorMode(btn.dataset.editorMode));
     });
+    $('toggle-bamboo-reader-btn')?.addEventListener('click', () => {
+        state.bambooReaderMode = !state.bambooReaderMode;
+        try {
+            localStorage.setItem(STORAGE_KEYS.bambooReaderMode, state.bambooReaderMode ? '1' : '0');
+        } catch { /* ignore */ }
+        applyBambooReaderMode();
+    });
+    $('markdown-preview')?.addEventListener('wheel', e => {
+        if (!state.bambooReaderMode) return;
+        const preview = $('markdown-preview');
+        if (!preview || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+        e.preventDefault();
+        preview.scrollLeft -= e.deltaY;
+    }, { passive: false });
 
     $('markdown-source').addEventListener('input', e => {
         state.currentContent = e.target.value;
