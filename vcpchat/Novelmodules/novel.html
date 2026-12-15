@@ -288,6 +288,7 @@
                             <span id="file-readonly-badge" class="readonly-badge" hidden>历史快照（只读）</span>
                         </div>
                         <div class="editor-actions">
+                            <button id="toggle-inline-edit-btn" class="btn mini reader-style-btn" type="button" title="开启后单击阅读段落即可原地改字（常规状态下也可双击段落或点悬浮笔标改写）">阅读直改</button>
                             <button id="toggle-bamboo-reader-btn" class="btn mini reader-style-btn" type="button" title="切换竹简竖列阅读排版（列项竖排）">简卷竖排</button>
                             <div class="mode-switch" role="group" aria-label="视图模式">
                                 <button class="mode-btn active" type="button" data-editor-mode="preview">阅读</button>
@@ -304,13 +305,36 @@
                         <textarea id="markdown-source" class="markdown-source" spellcheck="false" placeholder="在此直接编写或修改设定、大纲、角色档案与正文..."></textarea>
                     </div>
 
+                    <!-- 独立于阅读文本流之外的段首修改角标（绝不污染文字拖选） -->
+                    <button id="preview-block-edit-chip" class="preview-block-edit-chip" type="button" hidden title="直接修改此段文字（亦可在阅读页双击段落）">✎ 改此段</button>
+
                     <!-- 划词浮动快捷条（在阅读或源码中选中文字后即时显现） -->
-                    <div id="selection-action-bar" class="selection-action-bar" hidden role="toolbar" aria-label="选中文字 AI 协同动作">
+                    <div id="selection-action-bar" class="selection-action-bar" hidden role="toolbar" aria-label="选中文字 AI 协同与改稿动作">
                         <span id="sel-char-count" class="sel-count">0 字</span>
+                        <button id="sel-inline-edit-btn" class="sel-btn edit-direct" type="button" title="原地直接替换改写这段选中文字">✏️ 直接改字</button>
                         <button id="sel-open-chat-btn" class="sel-btn primary" type="button">✨ 与 Agent 对话修改</button>
                         <button class="sel-btn" type="button" data-quick-ask="polish">润色</button>
                         <button class="sel-btn" type="button" data-quick-ask="expand">扩写</button>
                         <button class="sel-btn" type="button" data-quick-ask="continuity">查吃书</button>
+                    </div>
+
+                    <!-- 划词原地直接改字浮层 -->
+                    <div id="inline-selection-editor" class="inline-selection-editor panel" hidden role="dialog" aria-label="原地直接修改选中文字">
+                        <div class="ise-head">
+                            <span>✏️ 原地改写选中文字</span>
+                            <button id="ise-close-btn" class="icon-btn small" type="button" aria-label="关闭">✕</button>
+                        </div>
+                        <div id="ise-orig-preview" class="ise-orig-preview"></div>
+                        <textarea id="ise-input" class="ise-input" rows="3" placeholder="在此输入改写后的新文字（支持多行）..."></textarea>
+                        <input id="ise-remark" class="ise-remark" type="text" placeholder="修改原因或摘要（可选，留空自动记录改动前/后段落）" autocomplete="off">
+                        <div class="ise-foot">
+                            <span class="ise-hint">Ctrl+Enter 应用 · Ctrl+S 保存</span>
+                            <div class="ise-btns">
+                                <button id="ise-cancel-btn" class="btn secondary mini" type="button">取消</button>
+                                <button id="ise-apply-btn" class="btn secondary mini" type="button">应用改动</button>
+                                <button id="ise-save-btn" class="btn primary mini" type="button">应用并保存</button>
+                            </div>
+                        </div>
                     </div>
 
                     <div id="editor-savebar" class="editor-savebar">

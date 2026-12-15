@@ -106,6 +106,26 @@ test('NovelLibraryService 完整建书、读写留痕备注、分支时间线同
         const chapRes = await svc.createChapter('沧海问剑测试', { title: '海雾初起' });
         assert.match(chapRes.relPath, /^正文\/第002章_海雾初起\.md$/);
 
+        // 模拟阅读时直接改写正文某一段文字且留空摘要：必须写入并解析出真实的改动前/后文字段落
+        const chapUpdated = chapRes.content.replace(
+            '（在此书写本章正文，保持短段落呼吸排版…）',
+            '夜潮翻涌间，沈砚隔窗望见东海灯塔熄灭了第三盏铜灯。'
+        );
+        const chapSaved = await svc.saveBookFile('沧海问剑测试', chapRes.relPath, chapUpdated);
+        assert.ok(chapSaved.content.includes('改动前：（在此书写本章正文，保持短段落呼吸排版…）'));
+        assert.ok(chapSaved.content.includes('改动后：夜潮翻涌间，沈砚隔窗望见东海灯塔熄灭了第三盏铜灯。'));
+        assert.equal(chapSaved.content.includes('插件内编辑前版本'), false);
+        assert.equal(chapSaved.changes.length, 1);
+        assert.equal(chapSaved.changes[0].before, '（在此书写本章正文，保持短段落呼吸排版…）');
+        assert.equal(chapSaved.changes[0].after, '夜潮翻涌间，沈砚隔窗望见东海灯塔熄灭了第三盏铜灯。');
+
+        const logsAfterChap = await svc.listEditLogs('沧海问剑测试');
+        const chapLog = logsAfterChap.find(l => l.filePath === chapRes.relPath && l.action === '修改文档');
+        assert.ok(chapLog);
+        assert.equal(chapLog.changes.length, 1);
+        assert.equal(chapLog.changes[0].before, '（在此书写本章正文，保持短段落呼吸排版…）');
+        assert.equal(chapLog.changes[0].after, '夜潮翻涌间，沈砚隔窗望见东海灯塔熄灭了第三盏铜灯。');
+
         // 支持分卷子目录建章，并计入总章数、分卷清单、中文卷序排列与全书搜索
         await svc.createChapter('沧海问剑测试', {
             title: '云州起风',

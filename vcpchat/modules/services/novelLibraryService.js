@@ -167,22 +167,209 @@ function pickThemeByGenre(genre = '') {
     return 'ink';
 }
 
-function appendMarkdownRemark(content, { time, location, before, after, reason }) {
+function stripEditMarksSection(content) {
+    const norm = String(content || '').replace(/\r\n/g, '\n');
+    const idx = norm.indexOf(EDIT_MARKER_START);
+    if (idx === -1) return norm.trimEnd();
+    return norm.slice(0, idx).replace(/(?:\n+---\s*)$/, '').trimEnd();
+}
+
+function formatRemarkText(text, maxLen = 260) {
+    const clean = String(text || '')
+        .replace(/\r?\n+/g, ' ↵ ')
+        .replace(/\|/g, '｜')
+        .trim();
+    if (!clean) return '（空）';
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1)}…` : clean;
+}
+
+function extractBodyLines(bodyText) {
+    const rawLines = String(bodyText || '').split('\n');
+    const items = [];
+    let currentSection = '';
+    for (let i = 0; i < rawLines.length; i++) {
+        const trimmed = rawLines[i].trim();
+        const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+        if (headingMatch) {
+            currentSection = headingMatch[1].replace(/\|/g, '｜').trim().slice(0, 28);
+        }
+        if (!trimmed) continue;
+        items.push({
+            lineNo: i + 1,
+            section: currentSection,
+            text: trimmed,
+        });
+    }
+    return items;
+}
+
+function formatLineLoc(items, fallbackRel = '') {
+    if (!items || !items.length) return fallbackRel || '正文';
+    const first = items[0];
+    const last = items[items.length - 1];
+    const linePart = first.lineNo === last.lineNo
+        ? `第${first.lineNo}行`
+        : `第${first.lineNo}-${last.lineNo}行`;
+    return first.section ? `${linePart}（${first.section}）` : linePart;
+}
+
+function lcsDiffLineIndices(aLines, bLines) {
+    const m = aLines.length;
+    const n = bLines.length;
+    let prefix = 0;
+    while (prefix < m && prefix < n && aLines[prefix].text === bLines[prefix].text) {
+        prefix++;
+    }
+    let suffix = 0;
+    while (suffix < (m - prefix) && suffix < (n - prefix)
+        && aLines[m - 1 - suffix].text === bLines[n - 1 - suffix].text) {
+        suffix++;
+    }
+
+    const aMidEnd = m - suffix;
+    const bMidEnd = n - suffix;
+    const midA = aLines.slice(prefix, aMidEnd);
+    const midB = bLines.slice(prefix, bMidEnd);
+    if (midA.length === 0 && midB.length === 0) return [];
+
+    // 返回未配对差异块 [{ delStart, delEnd, insStart, insEnd }]（相对于 aLines / bLines 索引）
+    const midLenA = midA.length;
+    const midLenB = midB.length;
+    if (midLenA * midLenB > 180000) {
+        return [{ delStart: prefix, delEnd: aMidEnd, insStart: prefix, insEnd: bMidEnd }];
+    }
+
+    const dp = Array.from({ length: midLenA + 1 }, () => new Int32Array(midLenB + 1));
+    for (let i = midLenA - 1; i >= 0; i--) {
+        for (let j = midLenB - 1; j >= 0; j--) {
+            dp[i][j] = midA[i].text === midB[j].text
+                ? dp[i + 1][j + 1] + 1
+                : Math.max(dp[i + 1][j], dp[i][j + 1]);
+        }
+    }
+
+    const matches = [];
+    let i = 0;
+    let j = 0;
+    while (i < midLenA && j < midLenB) {
+        if (midA[i].text === midB[j].text) {
+            matches.push([prefix + i, prefix + j]);
+            i++;
+            j++;
+        } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+            i++;
+        } else {
+            j++;
+        }
+    }
+    matches.push([aMidEnd, bMidEnd]);
+
+    const hunks = [];
+    let prevA = prefix;
+    let prevB = prefix;
+    for (const [mA, mB] of matches) {
+        if (mA > prevA || mB > prevB) {
+            hunks.push({ delStart: prevA, delEnd: mA, insStart: prevB, insEnd: mB });
+        }
+        prevA = mA + 1;
+        prevB = mB + 1;
+    }
+    return hunks;
+}
+
+function computeParagraphChanges(prevContent, nextContent, existed, cleanRel) {
+    if (!existed) {
+        const lines = extractBodyLines(stripEditMarksSection(nextContent));
+        const preview = lines.slice(0, 3).map(l => l.text).join(' ↵ ');
+        const changes = [{
+            type: 'create',
+            location: cleanRel,
+            before: '（新建文档 · 原无内容）',
+            after: preview || '（空文档）',
+        }];
+        return {
+            changes,
+            extraCount: 0,
+            autoSummary: `新建文档：${formatRemarkText(preview, 44)}`,
+        };
+    }
+
+    const oldBody = stripEditMarksSection(prevContent);
+    const newBody = stripEditMarksSection(nextContent);
+    if (oldBody === newBody) {
+        return { changes: [], extraCount: 0, autoSummary: '' };
+    }
+
+    const oldLines = extractBodyLines(oldBody);
+    const newLines = extractBodyLines(newBody);
+    const hunks = lcsDiffLineIndices(oldLines, newLines);
+    if (!hunks.length) {
+        return { changes: [], extraCount: 0, autoSummary: '整理文档空行与排版' };
+    }
+
+    const maxHunks = 5;
+    const sliceHunks = hunks.slice(0, maxHunks);
+    const extraCount = Math.max(0, hunks.length - maxHunks);
+
+    const changes = sliceHunks.map(h => {
+        const del = oldLines.slice(h.delStart, h.delEnd);
+        const ins = newLines.slice(h.insStart, h.insEnd);
+        const location = ins.length ? formatLineLoc(ins, cleanRel) : `原${formatLineLoc(del, cleanRel)}`;
+        if (del.length > 0 && ins.length > 0) {
+            return {
+                type: 'modify',
+                location,
+                before: del.map(d => d.text).join('\n'),
+                after: ins.map(d => d.text).join('\n'),
+            };
+        }
+        if (ins.length > 0) {
+            return {
+                type: 'add',
+                location,
+                before: '（原无此段 · 新增段落）',
+                after: ins.map(d => d.text).join('\n'),
+            };
+        }
+        return {
+            type: 'delete',
+            location,
+            before: del.map(d => d.text).join('\n'),
+            after: '（已删去该段内容）',
+        };
+    });
+
+    const first = changes[0];
+    const briefAfter = first.type === 'delete'
+        ? `删去「${formatRemarkText(first.before, 26)}」`
+        : formatRemarkText(first.after, 32);
+    const autoSummary = hunks.length === 1
+        ? `修订${first.location}：${briefAfter}`
+        : `修订${first.location}等共 ${hunks.length} 处段落：${briefAfter}`;
+
+    return { changes, extraCount, autoSummary };
+}
+
+function appendMarkdownRemark(content, entries) {
+    const list = Array.isArray(entries) ? entries : [entries];
+    const lines = list.map(e => (
+        `- [${e.time}] 修改位置：${e.location} | 改动前：${formatRemarkText(e.before, 260)} | 改动后：${formatRemarkText(e.after, 260)} | 原因：${formatRemarkText(e.reason, 120)}`
+    ));
     const text = String(content || '');
-    const line = `- [${time}] 修改位置：${location} | 改动前：${before} | 改动后：${after} | 原因：${reason}`;
+    const block = lines.join('\n');
     const markerIdx = text.indexOf(EDIT_MARKER_START);
     if (markerIdx >= 0) {
         const head = text.slice(0, markerIdx).trimEnd();
         const tail = text.slice(markerIdx).trimEnd();
         if (/##\s*修改备注/.test(tail)) {
-            return `${head}\n\n${tail}\n${line}\n`;
+            return `${head}\n\n${tail}\n${block}\n`;
         }
-        return `${head}\n\n${tail}\n## 修改备注\n${line}\n`;
+        return `${head}\n\n${tail}\n## 修改备注\n${block}\n`;
     }
-    return `${text.trimEnd()}\n\n---\n${EDIT_MARKER_START}\n## 修改备注\n${line}\n`;
+    return `${text.trimEnd()}\n\n---\n${EDIT_MARKER_START}\n## 修改备注\n${block}\n`;
 }
 
-async function appendUserEditQueue(bookDir, { filePath, action, summary, details = '' }) {
+async function appendUserEditQueue(bookDir, { filePath, action, summary, details = '', changes = [] }) {
     const logPath = path.join(bookDir, USER_EDIT_LOG_FILE);
     const time = nowStamp();
     const id = `edit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -198,34 +385,70 @@ async function appendUserEditQueue(bookDir, { filePath, action, summary, details
         ].join('\n'), 'utf8');
     }
     const existing = await fs.readFile(logPath, 'utf8');
-    const cleanSummary = String(summary || '手动编辑更新').replace(/\r?\n/g, ' ').trim();
-    const cleanDetails = String(details || '').replace(/\r?\n/g, ' ').trim();
+    const cleanSummary = String(summary || '手动编辑更新').replace(/\r?\n/g, ' ').replace(/\|/g, '｜').trim();
+    const cleanDetails = String(details || '').replace(/\r?\n/g, ' ').replace(/\|/g, '｜').trim();
     const entryLines = [
         `- [待惊鸿整理] \`${id}\` | ${time} | 文件：\`${filePath}\` | 操作：${action} | 摘要：${cleanSummary}${cleanDetails ? ` | 详情：${cleanDetails}` : ''}`,
     ];
+    const safeChanges = Array.isArray(changes) ? changes : [];
+    safeChanges.forEach((ch, idx) => {
+        const locLabel = formatRemarkText(ch.location || filePath, 80);
+        entryLines.push(`  - 改动段落 ${idx + 1}【${locLabel}】：`);
+        entryLines.push(`    - 改动前：${formatRemarkText(ch.before, 600)}`);
+        entryLines.push(`    - 改动后：${formatRemarkText(ch.after, 600)}`);
+    });
     await fs.writeFile(logPath, `${existing.trimEnd()}\n${entryLines.join('\n')}\n`, 'utf8');
-    return { id, time, status: 'pending', filePath, action, summary: cleanSummary, details: cleanDetails };
+    return { id, time, status: 'pending', filePath, action, summary: cleanSummary, details: cleanDetails, changes: safeChanges };
 }
 
 function parseEditLogs(markdown) {
     const lines = String(markdown || '').split(/\r?\n/);
     const items = [];
+    let currentItem = null;
+    let currentChange = null;
     for (let i = 0; i < lines.length; i++) {
-        const line = lines[i].trim();
+        const rawLine = lines[i];
+        const line = rawLine.trim();
         const match = line.match(/^-\s*\[(待惊鸿整理|已由惊鸿整理同步[^\]]*)\]\s*`([^`]+)`\s*\|\s*([^|]+)\|\s*文件：`([^`]+)`\s*\|\s*操作：([^|]+)\|\s*摘要：([^|]+)(?:\|\s*详情：(.+))?$/);
-        if (!match) continue;
-        const statusText = match[1];
-        items.push({
-            id: match[2].trim(),
-            status: statusText.startsWith('已由惊鸿整理同步') ? 'synced' : 'pending',
-            statusLabel: statusText,
-            time: match[3].trim(),
-            filePath: match[4].trim(),
-            action: match[5].trim(),
-            summary: match[6].trim(),
-            details: match[7] ? match[7].trim() : '',
-            lineIndex: i,
-        });
+        if (match) {
+            const statusText = match[1];
+            currentItem = {
+                id: match[2].trim(),
+                status: statusText.startsWith('已由惊鸿整理同步') ? 'synced' : 'pending',
+                statusLabel: statusText,
+                time: match[3].trim(),
+                filePath: match[4].trim(),
+                action: match[5].trim(),
+                summary: match[6].trim(),
+                details: match[7] ? match[7].trim() : '',
+                lineIndex: i,
+                changes: [],
+            };
+            currentChange = null;
+            items.push(currentItem);
+            continue;
+        }
+        if (currentItem && /^\s{2,}-\s*/.test(rawLine)) {
+            const locMatch = line.match(/^-\s*改动段落(?:\s*\d+)?【([^】]+)】[:：]?$/);
+            if (locMatch) {
+                currentChange = { location: locMatch[1].trim(), before: '', after: '' };
+                currentItem.changes.push(currentChange);
+                continue;
+            }
+            const beforeMatch = line.match(/^-\s*改动前[:：]\s*(.*)$/);
+            if (beforeMatch && currentChange) {
+                currentChange.before = beforeMatch[1].trim();
+                continue;
+            }
+            const afterMatch = line.match(/^-\s*改动后[:：]\s*(.*)$/);
+            if (afterMatch && currentChange) {
+                currentChange.after = afterMatch[1].trim();
+                continue;
+            }
+        } else if (line && !/^\s/.test(rawLine)) {
+            currentItem = null;
+            currentChange = null;
+        }
     }
     return items;
 }
@@ -1143,6 +1366,7 @@ class NovelLibraryService {
         return enqueueWrite(bookDir, async () => {
             await fs.ensureDir(path.dirname(absPath));
             const existed = await fs.pathExists(absPath);
+            const prevContent = existed ? await fs.readFile(absPath, 'utf8') : '';
             let snapshotPath = null;
             if (existed && options.createSnapshot) {
                 const ext = path.extname(cleanRel) || '.md';
@@ -1154,19 +1378,53 @@ class NovelLibraryService {
                 snapshotPath = snapRel;
             }
 
-            const summary = String(options.summary || (existed ? '插件内更新内容' : '插件内新建文件')).trim();
+            const { changes, extraCount, autoSummary } = computeParagraphChanges(prevContent, content, existed, cleanRel);
+            const rawSummary = String(options.summary || '').trim();
+            const isGenericSummary = !rawSummary
+                || rawSummary === `更新 ${cleanRel}`
+                || rawSummary === '插件内更新内容'
+                || rawSummary === '插件内新建文件';
+            const summary = isGenericSummary
+                ? (autoSummary || (existed ? `更新 ${cleanRel}` : '插件内新建文件'))
+                : rawSummary;
+
             let finalContent = content;
             const shouldAppendRemark = /\.md$/i.test(cleanRel)
                 && cleanRel !== USER_EDIT_LOG_FILE
                 && options.appendRemark !== false;
             if (shouldAppendRemark) {
-                finalContent = appendMarkdownRemark(content, {
-                    time: nowStamp(),
-                    location: options.location || cleanRel,
-                    before: existed ? '插件内编辑前版本' : '无',
-                    after: summary,
-                    reason: options.reason || '作者通过小说书库插件直接修改',
-                });
+                const stamp = nowStamp();
+                const defaultReason = isGenericSummary
+                    ? '作者通过小说书库插件直接修改'
+                    : `${summary}（作者通过小说书库插件修改）`;
+                const reason = options.reason || defaultReason;
+                if (changes.length > 0) {
+                    const remarkEntries = changes.map(ch => ({
+                        time: stamp,
+                        location: options.location || `${cleanRel} · ${ch.location}`,
+                        before: ch.before,
+                        after: ch.after,
+                        reason,
+                    }));
+                    if (extraCount > 0) {
+                        remarkEntries.push({
+                            time: stamp,
+                            location: cleanRel,
+                            before: `另有 ${extraCount} 处段落联动微调`,
+                            after: summary,
+                            reason,
+                        });
+                    }
+                    finalContent = appendMarkdownRemark(content, remarkEntries);
+                } else {
+                    finalContent = appendMarkdownRemark(content, {
+                        time: stamp,
+                        location: options.location || cleanRel,
+                        before: existed ? '正文内容与前版一致（空白或格式调整）' : '无',
+                        after: summary,
+                        reason,
+                    });
+                }
             }
 
             await fs.writeFile(absPath, finalContent, 'utf8');
@@ -1183,11 +1441,17 @@ class NovelLibraryService {
 
             let logEntry = null;
             if (cleanRel !== USER_EDIT_LOG_FILE && cleanRel !== 'book.json') {
+                const extraNote = extraCount > 0 ? `另有 ${extraCount} 处段落微调` : '';
+                const detailParts = [
+                    snapshotPath ? `已生成快照 ${snapshotPath}` : '',
+                    extraNote,
+                ].filter(Boolean);
                 logEntry = await appendUserEditQueue(bookDir, {
                     filePath: cleanRel,
                     action: existed ? '修改文档' : '新建文档',
                     summary,
-                    details: snapshotPath ? `已生成快照 ${snapshotPath}` : '',
+                    details: detailParts.join('；'),
+                    changes,
                 });
             }
 
@@ -1196,6 +1460,7 @@ class NovelLibraryService {
                 relPath: cleanRel,
                 content: finalContent,
                 snapshotPath,
+                changes,
                 logEntry,
             };
         });
@@ -1406,5 +1671,7 @@ module.exports = {
     TIMELINE_DATA_FILE,
     TIMELINE_MD_FILE,
     parseEditLogs,
+    computeParagraphChanges,
+    stripEditMarksSection,
     renderTimelineMarkdown,
 };

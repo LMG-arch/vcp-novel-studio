@@ -8,10 +8,14 @@ const STORAGE_KEYS = {
     ambiance: 'vcp_novel_bamboo_ambiance',
     shelfViewMode: 'vcp_novel_shelf_view_mode',
     bambooReaderMode: 'vcp_novel_bamboo_reader_mode',
+    inlineReadEditMode: 'vcp_novel_inline_read_edit_mode',
     sidebarCollapsed: 'vcp_novel_sidebar_collapsed',
     collapsedGroups: 'vcp_novel_collapsed_groups',
     collapsedVolumes: 'vcp_novel_collapsed_volumes',
 };
+
+const EDIT_MARKS_ANCHOR = '<!-- 惊鸿修订备注区（导出发布时可按此标记一键整块剥离） -->';
+const EDIT_MARKS_ANCHOR_RE = /<!--\s*(?:惊鸿修订备注区|NOVEL_PLUGIN_EDIT_MARKS)[^>]*-->/;
 
 function loadStoredSet(key, fallbackArr = []) {
     try {
@@ -36,6 +40,10 @@ const state = {
     shelfGenre: 'all',
     shelfViewMode: localStorage.getItem(STORAGE_KEYS.shelfViewMode) === 'desk' ? 'desk' : 'cabinet',
     bambooReaderMode: localStorage.getItem(STORAGE_KEYS.bambooReaderMode) === '1',
+    inlineReadEditMode: localStorage.getItem(STORAGE_KEYS.inlineReadEditMode) === '1',
+    activeInlineBlock: null,
+    iseContext: null,
+    pendingFlashStart: -1,
     nbCoverDataUrl: null,
     emCoverMode: 'keep', // keep | upload | reset
     emCoverDataUrl: null,
@@ -110,8 +118,7 @@ function toast(message, type = 'info') {
     toastTimer = setTimeout(() => { el.hidden = true; }, type === 'error' ? 4800 : 2600);
 }
 
-function renderMarkdownSafe(md) {
-    const html = window.marked ? window.marked.parse(String(md || '')) : `<pre>${escapeHtml(md)}</pre>`;
+function sanitizeHtmlFragment(html) {
     const doc = new DOMParser().parseFromString(`<div>${html}</div>`, 'text/html');
     doc.querySelectorAll('script, style, iframe, object, embed').forEach(el => el.remove());
     doc.querySelectorAll('*').forEach(el => {
@@ -123,6 +130,11 @@ function renderMarkdownSafe(md) {
         }
     });
     return doc.body.firstElementChild ? doc.body.firstElementChild.innerHTML : '';
+}
+
+function renderMarkdownSafe(md) {
+    const html = window.marked ? window.marked.parse(String(md || '')) : `<pre>${escapeHtml(md)}</pre>`;
+    return sanitizeHtmlFragment(html);
 }
 
 const GUOFENG_PALETTES = {
@@ -1203,14 +1215,17 @@ async function openWorkspaceFile(relPath, {
     }
     try {
         const data = preloadedData || await call(api.novelReadFile(state.currentBookId, relPath));
+        const normalizedContent = String(data.content || '').replace(/\r\n/g, '\n');
+        closeInlineBlockEditor({ discard: true });
+        hideInlineSelectionEditor();
         state.activeFilePath = data.relPath;
-        state.savedContent = data.content;
-        state.currentContent = data.content;
+        state.savedContent = normalizedContent;
+        state.currentContent = normalizedContent;
         state.fileDirty = false;
         state.fileReadonly = Boolean(data.readonly);
 
         $('current-file-path').textContent = data.relPath;
-        $('markdown-source').value = data.content;
+        $('markdown-source').value = normalizedContent;
         $('markdown-source').readOnly = state.fileReadonly;
         $('file-readonly-badge').hidden = !state.fileReadonly;
         $('file-dirty-badge').hidden = true;
@@ -1219,10 +1234,10 @@ async function openWorkspaceFile(relPath, {
 
         const hint = $('file-context-hint');
         if (data.relPath.startsWith('角色档案/')) {
-            hint.textContent = '角色档案提示：可切到「双栏」或「源码编辑」，直接维护该角色的持有物品来源、失去物品去向、技能功法与消耗品余额。';
+            hint.textContent = '角色档案提示：双击或开启「阅读直改」即可直接在阅读页改写条目，也可切「双栏」对照修改。';
             hint.hidden = false;
         } else if (data.relPath === '11_用户修改记录.md') {
-            hint.textContent = '同步提示：也可以直接切换到顶部「修改记录」视图一键复制待整理摘要给惊鸿。';
+            hint.textContent = '同步提示：也可以直接切换到顶部「修改记录」视图查看改动段落对照并复制摘要给惊鸿。';
             hint.hidden = false;
         } else {
             hint.hidden = true;
@@ -1246,7 +1261,22 @@ function applyBambooReaderMode() {
     if (btn) btn.classList.toggle('active', Boolean(state.bambooReaderMode));
 }
 
+function applyInlineReadEditMode() {
+    const preview = $('markdown-preview');
+    const btn = $('toggle-inline-edit-btn');
+    const canInline = Boolean(
+        state.inlineReadEditMode
+        && !state.fileReadonly
+        && state.activeFilePath
+        && !/\.json$/i.test(state.activeFilePath)
+        && state.activeFilePath !== '11_用户修改记录.md'
+    );
+    if (preview) preview.classList.toggle('inline-edit-ready', canInline);
+    if (btn) btn.classList.toggle('active', Boolean(state.inlineReadEditMode));
+}
+
 function setEditorMode(mode) {
+    closeInlineBlockEditor({ discard: true });
     state.editorMode = mode;
     const body = $('editor-body');
     body.className = `editor-body mode-${mode}`;
@@ -1254,37 +1284,378 @@ function setEditorMode(mode) {
         btn.classList.toggle('active', btn.dataset.editorMode === mode);
     });
     applyBambooReaderMode();
+    applyInlineReadEditMode();
     if (mode !== 'edit') renderEditorPreview();
+}
+
+function updateCurrentContentDraft(nextContent, { flashStart = -1, autoRemark = '' } = {}) {
+    state.currentContent = String(nextContent || '');
+    state.fileDirty = state.currentContent !== state.savedContent;
+    $('markdown-source').value = state.currentContent;
+    $('file-dirty-badge').hidden = !state.fileDirty;
+    $('save-file-btn').disabled = !state.fileDirty || state.fileReadonly;
+    if (autoRemark && !$('edit-remark-input').value.trim()) {
+        $('edit-remark-input').value = autoRemark;
+    }
+    state.pendingFlashStart = flashStart;
+    renderEditorPreview();
+}
+
+function renderEditMarksFooterHtml(marksRaw) {
+    const lines = String(marksRaw || '').split(/\r?\n/);
+    const entries = [];
+    for (const rawLine of lines) {
+        const line = rawLine.trim();
+        const m = line.match(/^-\s*\[([^\]]+)\]\s*修改位置：([^|]+)\|\s*改动前：([^|]+)\|\s*改动后：([^|]+)\|\s*原因：(.+)$/);
+        if (m) {
+            entries.push({
+                time: m[1].trim(),
+                loc: m[2].trim(),
+                before: m[3].trim(),
+                after: m[4].trim(),
+                reason: m[5].trim(),
+            });
+        }
+    }
+    if (!entries.length) {
+        return `<div class="preview-edit-marks-footer">${renderMarkdownSafe(marksRaw)}</div>`;
+    }
+    const itemsHtml = entries.map(e => `
+        <div class="preview-mark-entry">
+            <div class="preview-mark-meta">[${escapeHtml(e.time)}] <strong>${escapeHtml(e.loc)}</strong> · 原因：${escapeHtml(e.reason)}</div>
+            <div class="preview-mark-diff">
+                <div class="preview-mark-before">- 改动前：${escapeHtml(e.before)}</div>
+                <div class="preview-mark-after">+ 改动后：${escapeHtml(e.after)}</div>
+            </div>
+        </div>
+    `).join('');
+    return `
+        <div class="preview-edit-marks-footer">
+            <div class="preview-marks-title">📜 文末修改备注存档（共 ${entries.length} 条）</div>
+            ${itemsHtml}
+        </div>
+    `;
+}
+
+function splitDocumentBodyAndMarks(content) {
+    const src = String(content || '');
+    const m = src.match(EDIT_MARKS_ANCHOR_RE);
+    const markerIdx = m ? m.index : src.indexOf(EDIT_MARKS_ANCHOR);
+    if (markerIdx === -1) {
+        return { bodyEnd: src.length, marksStart: src.length, bodyMd: src, marksMd: '' };
+    }
+    let bodyEnd = markerIdx;
+    const prefix = src.slice(0, markerIdx);
+    const sepMatch = prefix.match(/\n+---\s*\n*$/);
+    if (sepMatch) bodyEnd = markerIdx - sepMatch[0].length;
+    return {
+        bodyEnd,
+        marksStart: markerIdx,
+        bodyMd: src.slice(0, bodyEnd),
+        marksMd: src.slice(markerIdx),
+    };
+}
+
+function wrapBlockTokenHtml(rawHtml, start, end, extraTag = 'div') {
+    const tpl = document.createElement('template');
+    tpl.innerHTML = sanitizeHtmlFragment(rawHtml).trim();
+    const children = Array.from(tpl.content.children);
+    if (children.length === 1) {
+        const node = children[0];
+        node.classList.add('editable-md-block');
+        node.setAttribute('data-md-start', String(start));
+        node.setAttribute('data-md-end', String(end));
+        return node.outerHTML;
+    }
+    const wrap = document.createElement(extraTag);
+    wrap.className = 'editable-md-block';
+    wrap.setAttribute('data-md-start', String(start));
+    wrap.setAttribute('data-md-end', String(end));
+    wrap.innerHTML = tpl.innerHTML;
+    return wrap.outerHTML;
+}
+
+function renderInteractiveMarkdownBody(bodyMd) {
+    const tokens = window.marked.lexer(bodyMd);
+    const chunks = [];
+    let cursor = 0;
+
+    for (const token of tokens) {
+        const pos = bodyMd.indexOf(token.raw, cursor);
+        const start = pos >= 0 ? pos : cursor;
+        const end = pos >= 0 ? pos + token.raw.length : cursor;
+        if (pos >= 0) cursor = end;
+
+        if (token.type === 'space') continue;
+
+        if (token.type === 'list' && Array.isArray(token.items) && token.items.length > 0) {
+            const listTag = token.ordered ? 'ol' : 'ul';
+            const listStart = token.ordered && token.start && token.start !== 1 ? ` start="${Number(token.start)}"` : '';
+            let itemCursor = start;
+            const itemHtmls = [];
+            for (const item of token.items) {
+                const iPos = bodyMd.indexOf(item.raw, itemCursor);
+                const iStart = iPos >= 0 ? iPos : itemCursor;
+                const iEnd = iPos >= 0 ? iPos + item.raw.length : itemCursor;
+                if (iPos >= 0) itemCursor = iEnd;
+                const inner = window.marked.parser(item.tokens || []);
+                const cleanInner = sanitizeHtmlFragment(inner);
+                itemHtmls.push(`<li class="editable-md-block" data-md-start="${iStart}" data-md-end="${iEnd}">${cleanInner}</li>`);
+            }
+            chunks.push(`<${listTag}${listStart}>${itemHtmls.join('')}</${listTag}>`);
+            continue;
+        }
+
+        const rendered = window.marked.parser([token]);
+        if (token.type === 'hr' || token.type === 'html') {
+            chunks.push(sanitizeHtmlFragment(rendered));
+            continue;
+        }
+        chunks.push(wrapBlockTokenHtml(rendered, start, end));
+    }
+
+    return chunks.join('\n');
+}
+
+function hidePreviewBlockEditChip() {
+    const chip = $('preview-block-edit-chip');
+    if (chip) {
+        chip.hidden = true;
+        chip.dataset.targetStart = '';
+        chip.dataset.targetEnd = '';
+    }
+}
+
+function closeInlineBlockEditor({ commit = false, discard = false } = {}) {
+    const active = state.activeInlineBlock;
+    if (!active) return false;
+    const { wrap, blockEl, textarea, start, end, origRaw, hadTrailingNewline } = active;
+    const rawTrimmed = textarea ? textarea.value : origRaw;
+    const origNoTrail = origRaw.replace(/\n+$/, '');
+    const changed = rawTrimmed !== origNoTrail;
+
+    state.activeInlineBlock = null;
+    if (!commit || discard || !changed) {
+        if (wrap?.parentNode) wrap.remove();
+        if (blockEl) blockEl.hidden = false;
+        return false;
+    }
+
+    const updatedText = rawTrimmed.trim() === ''
+        ? ''
+        : (hadTrailingNewline && !rawTrimmed.endsWith('\n') ? `${rawTrimmed}\n` : rawTrimmed);
+    let nextFull = `${state.currentContent.slice(0, start)}${updatedText}${state.currentContent.slice(end)}`;
+    if (updatedText === '') {
+        nextFull = nextFull.replace(/\n{3,}/g, '\n\n');
+    }
+    updateCurrentContentDraft(nextFull, { flashStart: start });
+    return true;
+}
+
+function openInlineBlockEditor(blockEl) {
+    const previewEl = $('markdown-preview');
+    if (!blockEl || !previewEl || state.fileReadonly || /\.json$/i.test(state.activeFilePath || '')) return;
+    if (state.activeFilePath === '11_用户修改记录.md') {
+        return toast('修改记录同步队列请切换双栏或「修改记录」标签管理');
+    }
+
+    if (state.activeInlineBlock) {
+        const oldBlocks = Array.from(previewEl.querySelectorAll('.editable-md-block'));
+        const targetIdx = oldBlocks.indexOf(blockEl);
+        const committed = closeInlineBlockEditor({ commit: true });
+        if (committed && targetIdx >= 0) {
+            const newBlocks = Array.from(previewEl.querySelectorAll('.editable-md-block'));
+            const delta = newBlocks.length - oldBlocks.length;
+            const mappedIdx = Math.max(0, Math.min(newBlocks.length - 1, targetIdx + delta));
+            if (newBlocks[mappedIdx]) blockEl = newBlocks[mappedIdx];
+        }
+    }
+
+    const start = Number(blockEl.dataset.mdStart);
+    const end = Number(blockEl.dataset.mdEnd);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return;
+
+    hideSelectionActionBar();
+    hidePreviewBlockEditChip();
+
+    const origRaw = state.currentContent.slice(start, end);
+    const hadTrailingNewline = origRaw.endsWith('\n');
+    const initialVal = origRaw.replace(/\n+$/, '');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'inline-block-editor-wrap';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'inline-block-textarea';
+    textarea.spellcheck = false;
+    textarea.value = initialVal;
+
+    const toolbar = document.createElement('div');
+    toolbar.className = 'inline-block-toolbar';
+    toolbar.innerHTML = `
+        <span class="inline-block-hint">Ctrl+Enter 应用 · Ctrl+S 保存 · Esc 取消</span>
+        <div class="inline-block-actions">
+            <button class="btn secondary mini" type="button" data-ib-act="cancel">取消</button>
+            <button class="btn secondary mini" type="button" data-ib-act="apply">✓ 应用</button>
+            <button class="btn primary mini" type="button" data-ib-act="save">💾 应用并保存</button>
+        </div>
+    `;
+
+    wrap.append(textarea, toolbar);
+    blockEl.hidden = true;
+    blockEl.insertAdjacentElement('afterend', wrap);
+
+    const resizeTa = () => {
+        textarea.style.height = 'auto';
+        textarea.style.height = `${Math.max(54, Math.min(280, textarea.scrollHeight + 4))}px`;
+    };
+    resizeTa();
+    textarea.addEventListener('input', resizeTa);
+
+    state.activeInlineBlock = {
+        wrap,
+        blockEl,
+        textarea,
+        start,
+        end,
+        origRaw,
+        hadTrailingNewline,
+    };
+
+    toolbar.querySelector('[data-ib-act="cancel"]').addEventListener('click', () => {
+        closeInlineBlockEditor({ discard: true });
+    });
+    toolbar.querySelector('[data-ib-act="apply"]').addEventListener('click', () => {
+        closeInlineBlockEditor({ commit: true });
+    });
+    toolbar.querySelector('[data-ib-act="save"]').addEventListener('click', async () => {
+        closeInlineBlockEditor({ commit: true });
+        if (state.fileDirty) await saveCurrentFile();
+    });
+
+    textarea.addEventListener('keydown', async e => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            closeInlineBlockEditor({ discard: true });
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            closeInlineBlockEditor({ commit: true });
+        } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+            e.preventDefault();
+            closeInlineBlockEditor({ commit: true });
+            if (state.fileDirty) await saveCurrentFile();
+        }
+    });
+
+    textarea.focus();
+    const len = textarea.value.length;
+    textarea.setSelectionRange(len, len);
+}
+
+function appendNewParagraphFromPreview() {
+    if (state.fileReadonly || !state.activeFilePath) return;
+    closeInlineBlockEditor({ commit: true });
+    const { bodyEnd, bodyMd } = splitDocumentBodyAndMarks(state.currentContent);
+    const trimmedBody = bodyMd.trimEnd();
+    const sep = trimmedBody ? '\n\n' : '';
+    const insertStart = trimmedBody.length + sep.length;
+    const placeholder = '（在此续写新段落…）';
+    const tail = state.currentContent.slice(bodyEnd);
+    const nextFull = `${trimmedBody}${sep}${placeholder}${tail}`;
+    updateCurrentContentDraft(nextFull, { flashStart: insertStart });
+
+    requestAnimationFrame(() => {
+        const blocks = Array.from($('markdown-preview').querySelectorAll('.editable-md-block'));
+        const target = blocks.find(b => Number(b.dataset.mdStart) === insertStart) || blocks[blocks.length - 1];
+        if (target) {
+            openInlineBlockEditor(target);
+            if (state.activeInlineBlock?.textarea) {
+                state.activeInlineBlock.textarea.select();
+            }
+        }
+    });
 }
 
 function renderEditorPreview() {
     const preview = $('markdown-preview');
+    const prevScrollTop = preview.scrollTop;
+    const prevScrollLeft = preview.scrollLeft;
+    state.activeInlineBlock = null;
+    hidePreviewBlockEditChip();
     applyBambooReaderMode();
+    applyInlineReadEditMode();
+
     if (state.activeFilePath && /\.json$/i.test(state.activeFilePath)) {
         preview.innerHTML = `<pre>${escapeHtml(state.currentContent)}</pre>`;
-    } else {
+        return;
+    }
+
+    const editable = !state.fileReadonly
+        && state.activeFilePath !== '11_用户修改记录.md'
+        && Boolean(window.marked?.lexer && window.marked?.parser);
+
+    if (!editable) {
         preview.innerHTML = renderMarkdownSafe(state.currentContent);
+        preview.scrollTop = prevScrollTop;
+        preview.scrollLeft = prevScrollLeft;
+        return;
+    }
+
+    const { bodyMd, marksMd } = splitDocumentBodyAndMarks(state.currentContent);
+    const bodyHtml = renderInteractiveMarkdownBody(bodyMd);
+    const appendHtml = `
+        <div class="preview-append-bar">
+            <button id="preview-append-para-btn" class="preview-append-btn" type="button">+ 在阅读页末尾续写一段</button>
+        </div>
+    `;
+    const marksHtml = marksMd ? renderEditMarksFooterHtml(marksMd) : '';
+    preview.innerHTML = `${bodyHtml}${appendHtml}${marksHtml}`;
+
+    $('preview-append-para-btn')?.addEventListener('click', appendNewParagraphFromPreview);
+
+    preview.scrollTop = prevScrollTop;
+    preview.scrollLeft = prevScrollLeft;
+
+    if (state.pendingFlashStart >= 0) {
+        const targetStart = state.pendingFlashStart;
+        state.pendingFlashStart = -1;
+        const flashEl = Array.from(preview.querySelectorAll('.editable-md-block'))
+            .find(el => Number(el.dataset.mdStart) === targetStart);
+        if (flashEl) {
+            flashEl.classList.add('just-edited-flash');
+            flashEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            setTimeout(() => flashEl.classList.remove('just-edited-flash'), 1200);
+        }
     }
 }
 
 async function saveCurrentFile() {
     if (!state.currentBookId || !state.activeFilePath || state.fileReadonly) return;
-    const summary = $('edit-remark-input').value.trim() || `更新 ${state.activeFilePath}`;
+    if (state.activeInlineBlock) closeInlineBlockEditor({ commit: true });
+    const summary = $('edit-remark-input').value.trim();
     const createSnapshot = $('create-snapshot-cb').checked;
     try {
         const res = await call(api.novelSaveFile(state.currentBookId, state.activeFilePath, state.currentContent, {
-            summary,
+            summary: summary || undefined,
             createSnapshot,
         }));
-        state.savedContent = res.content;
-        state.currentContent = res.content;
+        const normSaved = String(res.content || '').replace(/\r\n/g, '\n');
+        state.savedContent = normSaved;
+        state.currentContent = normSaved;
         state.fileDirty = false;
-        $('markdown-source').value = res.content;
+        $('markdown-source').value = normSaved;
         $('file-dirty-badge').hidden = true;
         $('save-file-btn').disabled = true;
         $('edit-remark-input').value = '';
         renderEditorPreview();
-        toast(res.snapshotPath ? `已保存，生成快照 ${res.snapshotPath} 并记入修改记录` : '已保存，并写入文末备注与修改记录');
+        const chCount = Array.isArray(res.changes) ? res.changes.length : 0;
+        if (res.snapshotPath) {
+            toast(`已保存，生成快照 ${res.snapshotPath}${chCount ? ` 并记录 ${chCount} 处段落改动` : ''}`);
+        } else if (chCount > 0) {
+            toast(`已保存，已将 ${chCount} 处改动前/后段落写入备注与修改记录`);
+        } else {
+            toast('已保存，并写入文末备注与修改记录');
+        }
         await enterBookWorkspace(state.currentBookId, { keepTab: true, keepFile: true });
     } catch (error) {
         toast(`保存失败：${error.message}`, 'error');
@@ -1656,33 +2027,85 @@ async function saveTimelineToDisk() {
     }
 }
 
-// ==================== 子视图 C：修改记录协同 ====================
+// ==================== 子视图 C：修改记录协同（直显改动前/后段落高亮对照） ====================
+
+function renderInlineDiffPairHtml(beforeStr, afterStr) {
+    const a = String(beforeStr || '');
+    const b = String(afterStr || '');
+    if (/^（(?:原无此段|新建文档)/.test(a) || /^（已删去/.test(b)) {
+        return {
+            beforeHtml: escapeHtml(a),
+            afterHtml: escapeHtml(b),
+        };
+    }
+    const charsA = Array.from(a);
+    const charsB = Array.from(b);
+    let prefix = 0;
+    while (prefix < charsA.length && prefix < charsB.length && charsA[prefix] === charsB[prefix]) {
+        prefix++;
+    }
+    let suffix = 0;
+    while (suffix < (charsA.length - prefix) && suffix < (charsB.length - prefix)
+        && charsA[charsA.length - 1 - suffix] === charsB[charsB.length - 1 - suffix]) {
+        suffix++;
+    }
+    const head = escapeHtml(charsA.slice(0, prefix).join(''));
+    const tail = escapeHtml(charsA.slice(charsA.length - suffix).join(''));
+    const midDel = charsA.slice(prefix, charsA.length - suffix).join('');
+    const midIns = charsB.slice(prefix, charsB.length - suffix).join('');
+    return {
+        beforeHtml: `${head}${midDel ? `<span class="diff-hl-del">${escapeHtml(midDel)}</span>` : ''}${tail}`,
+        afterHtml: `${head}${midIns ? `<span class="diff-hl-ins">${escapeHtml(midIns)}</span>` : ''}${tail}`,
+    };
+}
 
 function renderEditLogs() {
     const listEl = $('editlogs-list');
     const logs = state.workspace?.editLogs || [];
     listEl.innerHTML = '';
     if (logs.length === 0) {
-        listEl.innerHTML = '<div class="empty-state"><p>暂无手动修改记录。当你在编辑器或时间线导图里保存修改后，变更记录会出现在这里。</p></div>';
+        listEl.innerHTML = '<div class="empty-state"><p>暂无手动修改记录。当你在阅读页直改、双栏编辑或时间线导图里保存修改后，变更段落与前后对照会直接显示在这里。</p></div>';
         return;
     }
 
     logs.forEach(item => {
         const card = document.createElement('div');
         card.className = 'log-card';
+        const changes = Array.isArray(item.changes) ? item.changes : [];
+        const diffsHtml = changes.length
+            ? `<div class="log-diff-list">${changes.map((ch, idx) => {
+                const { beforeHtml, afterHtml } = renderInlineDiffPairHtml(ch.before, ch.after);
+                return `
+                    <div class="log-diff-item">
+                        <div class="log-diff-loc">改动段落 ${idx + 1} · ${escapeHtml(ch.location || item.filePath)}</div>
+                        <div class="log-diff-before"><span class="log-diff-tag">- 改动前</span>${beforeHtml}</div>
+                        <div class="log-diff-after"><span class="log-diff-tag">+ 改动后</span>${afterHtml}</div>
+                    </div>
+                `;
+            }).join('')}</div>`
+            : '';
+
         card.innerHTML = `
-            <div>
+            <div class="log-card-head">
                 <div>
-                    <span class="log-status-pill ${item.status}">${escapeHtml(item.statusLabel)}</span>
-                    <strong>${escapeHtml(item.action)}</strong> · <code>${escapeHtml(item.filePath)}</code>
-                    <span class="muted">（${escapeHtml(item.time)}）</span>
+                    <div>
+                        <span class="log-status-pill ${item.status}">${escapeHtml(item.statusLabel)}</span>
+                        <strong>${escapeHtml(item.action)}</strong> · <code>${escapeHtml(item.filePath)}</code>
+                        <span class="muted">（${escapeHtml(item.time)}）</span>
+                    </div>
+                    <div style="margin-top:6px;">摘要：${escapeHtml(item.summary)}${item.details ? ` · ${escapeHtml(item.details)}` : ''}</div>
                 </div>
-                <div style="margin-top:6px;">摘要：${escapeHtml(item.summary)}${item.details ? ` · ${escapeHtml(item.details)}` : ''}</div>
+                <div class="log-card-actions">
+                    <button class="btn mini" type="button" data-jump-file="${escapeHtml(item.filePath)}">定位到文件</button>
+                    <button class="btn mini" type="button" data-toggle-log="${escapeHtml(item.id)}">${item.status === 'pending' ? '标为已整理' : '重标待整理'}</button>
+                </div>
             </div>
-            <div>
-                <button class="btn mini" type="button" data-toggle-log="${escapeHtml(item.id)}">${item.status === 'pending' ? '标为已整理' : '重标待整理'}</button>
-            </div>
+            ${diffsHtml}
         `;
+        card.querySelector('[data-jump-file]')?.addEventListener('click', async () => {
+            switchSubview('files');
+            await openWorkspaceFile(item.filePath);
+        });
         card.querySelector('[data-toggle-log]').addEventListener('click', async () => {
             try {
                 const updated = await call(api.novelMarkEditLogs(state.currentBookId, [item.id], item.status === 'pending', '手动核销'));
@@ -1701,17 +2124,100 @@ async function copyAgentSyncPrompt() {
     const ws = state.workspace;
     if (!ws) return;
     const pending = (ws.editLogs || []).filter(l => l.status === 'pending');
+    const detailLines = [];
+    pending.forEach(p => {
+        detailLines.push(`- [${p.time}] ${p.action} | ${p.filePath} | ${p.summary}`);
+        if (Array.isArray(p.changes)) {
+            p.changes.forEach((ch, idx) => {
+                detailLines.push(`  - 段落 ${idx + 1}【${ch.location}】改动前：${ch.before}`);
+                detailLines.push(`  - 段落 ${idx + 1}【${ch.location}】改动后：${ch.after}`);
+            });
+        }
+    });
     const lines = [
         `惊鸿，请帮我整理小说《${ws.book.title}》我在书库插件里新做的修改记录，并检查同步关联设定、人物得失与时间线：`,
         `书库目录：D:\\小说\\${ws.book.id}`,
         pending.length ? `待整理记录（共 ${pending.length} 条）：` : '当前暂无待整理条目，请直接读取最新 11_用户修改记录.md 核对：',
-        ...pending.map(p => `- [${p.time}] ${p.action} | ${p.filePath} | ${p.summary}`),
+        ...detailLines,
     ];
     try {
         await navigator.clipboard.writeText(lines.join('\n'));
-        toast('已复制给惊鸿的整理提示词，切回聊天窗直接粘贴即可！');
+        toast('已复制给惊鸿的整理提示词（含改动前后段落对照），切回聊天窗直接粘贴即可！');
     } catch (_err) {
         toast('剪贴板写入受限，请直接告诉惊鸿「整理《' + ws.book.title + '》的 11_用户修改记录.md」');
+    }
+}
+
+function hideInlineSelectionEditor() {
+    const box = $('inline-selection-editor');
+    if (box) box.hidden = true;
+    state.iseContext = null;
+}
+
+function openInlineSelectionEditor(ctx) {
+    if (!ctx || !state.activeFilePath) return;
+    if (state.fileReadonly) return toast('当前为历史只读快照，不能直接修改', 'error');
+    if (/\.json$/i.test(state.activeFilePath) || state.activeFilePath === '11_用户修改记录.md') {
+        return toast('此类系统数据文件请在时间线导图或双栏源码框修改');
+    }
+    const loc = locateTextRangeInSource(state.currentContent, ctx.text, ctx.startOffset, ctx.endOffset);
+    if (!loc) {
+        return toast('选中范围跨越了复杂格式标记，建议直接双击该段落原地修改或切至「双栏」精细调整', 'error');
+    }
+
+    const box = $('inline-selection-editor');
+    const origSlice = state.currentContent.slice(loc.start, loc.end);
+    state.iseContext = {
+        relPath: state.activeFilePath,
+        start: loc.start,
+        end: loc.end,
+        origText: origSlice,
+        rect: ctx.rect,
+    };
+
+    hideSelectionActionBar();
+    $('ise-orig-preview').textContent = `原文：${origSlice}`;
+    $('ise-input').value = origSlice;
+    $('ise-remark').value = '';
+    box.hidden = false;
+
+    const bw = box.offsetWidth || 400;
+    const bh = box.offsetHeight || 220;
+    const rect = ctx.rect || { left: 260, right: 340, top: 180, bottom: 204 };
+    let left = (rect.left + rect.right) / 2 - bw / 2;
+    let top = rect.top - bh - 12;
+    if (top < 56) top = rect.bottom + 12;
+    left = Math.max(12, Math.min(window.innerWidth - bw - 12, left));
+    top = Math.max(54, Math.min(window.innerHeight - bh - 14, top));
+    box.style.left = `${Math.round(left)}px`;
+    box.style.top = `${Math.round(top)}px`;
+
+    $('ise-input').focus();
+    $('ise-input').select();
+}
+
+async function commitInlineSelectionEdit(autoSave = false) {
+    const ctx = state.iseContext;
+    if (!ctx || ctx.relPath !== state.activeFilePath) return hideInlineSelectionEditor();
+    const newText = $('ise-input').value;
+    if (newText === ctx.origText) {
+        hideInlineSelectionEditor();
+        return;
+    }
+    const loc = locateTextRangeInSource(state.currentContent, ctx.origText, ctx.start, ctx.end);
+    if (!loc) {
+        toast('原文已被其他操作改动，请重新划选后再修改', 'error');
+        return hideInlineSelectionEditor();
+    }
+    const remark = $('ise-remark').value.trim();
+    const updated = `${state.currentContent.slice(0, loc.start)}${newText}${state.currentContent.slice(loc.end)}`;
+    hideInlineSelectionEditor();
+    updateCurrentContentDraft(updated, { flashStart: loc.start, autoRemark: remark });
+
+    if (autoSave) {
+        await saveCurrentFile();
+    } else {
+        toast('已在阅读页应用文字改动，满意后点击底部“保存并记录修改”');
     }
 }
 
@@ -2357,6 +2863,14 @@ function bindEvents() {
     document.querySelectorAll('.mode-btn[data-editor-mode]').forEach(btn => {
         btn.addEventListener('click', () => setEditorMode(btn.dataset.editorMode));
     });
+    $('toggle-inline-edit-btn')?.addEventListener('click', () => {
+        state.inlineReadEditMode = !state.inlineReadEditMode;
+        try {
+            localStorage.setItem(STORAGE_KEYS.inlineReadEditMode, state.inlineReadEditMode ? '1' : '0');
+        } catch { /* ignore */ }
+        applyInlineReadEditMode();
+        toast(state.inlineReadEditMode ? '已开启阅读直改：单击任意段落即可原地改字' : '已切回常规阅读（双击或点浮标仍可改字）');
+    });
     $('toggle-bamboo-reader-btn')?.addEventListener('click', () => {
         state.bambooReaderMode = !state.bambooReaderMode;
         try {
@@ -2372,6 +2886,58 @@ function bindEvents() {
         preview.scrollLeft -= e.deltaY;
     }, { passive: false });
 
+    // 阅读模式下悬浮识别段标、双击或点击段落在原地改字
+    const previewEl = $('markdown-preview');
+    const chipEl = $('preview-block-edit-chip');
+    previewEl?.addEventListener('mousemove', e => {
+        if (e.target.closest('.inline-block-editor-wrap') || state.fileReadonly || /\.json$/i.test(state.activeFilePath || '')) {
+            return hidePreviewBlockEditChip();
+        }
+        const block = e.target.closest('.editable-md-block');
+        if (!block || !previewEl.contains(block)) return hidePreviewBlockEditChip();
+        const r = block.getBoundingClientRect();
+        const pv = previewEl.getBoundingClientRect();
+        if (r.bottom < pv.top || r.top > pv.bottom) return hidePreviewBlockEditChip();
+        chipEl.dataset.targetStart = block.dataset.mdStart || '';
+        chipEl.dataset.targetEnd = block.dataset.mdEnd || '';
+        chipEl.hidden = false;
+        const left = state.bambooReaderMode
+            ? Math.max(pv.left + 8, Math.min(pv.right - 74, r.left))
+            : Math.max(pv.left + 8, Math.min(pv.right - 74, r.right - 72));
+        const top = Math.max(pv.top + 6, Math.min(pv.bottom - 28, r.top - 2));
+        chipEl.style.left = `${Math.round(left)}px`;
+        chipEl.style.top = `${Math.round(top)}px`;
+    });
+    previewEl?.addEventListener('mouseleave', e => {
+        if (e.relatedTarget === chipEl || e.relatedTarget?.closest?.('#preview-block-edit-chip')) return;
+        hidePreviewBlockEditChip();
+    });
+    chipEl?.addEventListener('click', () => {
+        const tStart = chipEl.dataset.targetStart;
+        if (!tStart) return;
+        const block = Array.from(previewEl.querySelectorAll('.editable-md-block'))
+            .find(el => el.dataset.mdStart === tStart);
+        if (block) openInlineBlockEditor(block);
+    });
+    previewEl?.addEventListener('click', e => {
+        if (e.target.closest('.inline-block-editor-wrap, .preview-append-bar, a, button')) return;
+        const sel = window.getSelection?.()?.toString?.() || '';
+        if (sel.trim().length > 0) return;
+        const block = e.target.closest('.editable-md-block');
+        if (state.inlineReadEditMode && block) {
+            openInlineBlockEditor(block);
+            return;
+        }
+        if (state.activeInlineBlock && !block) {
+            closeInlineBlockEditor({ commit: true });
+        }
+    });
+    previewEl?.addEventListener('dblclick', e => {
+        if (e.target.closest('.inline-block-editor-wrap, .preview-append-bar, a, button')) return;
+        const block = e.target.closest('.editable-md-block');
+        if (block) openInlineBlockEditor(block);
+    });
+
     $('markdown-source').addEventListener('input', e => {
         state.currentContent = e.target.value;
         state.fileDirty = state.currentContent !== state.savedContent;
@@ -2380,9 +2946,16 @@ function bindEvents() {
         if (state.editorMode === 'split') renderEditorPreview();
         hideSelectionActionBar();
     });
+    $('markdown-source').addEventListener('keydown', async e => {
+        if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+            e.preventDefault();
+            if (state.fileDirty && !state.fileReadonly) await saveCurrentFile();
+        }
+    });
 
     // 阅读区 & 源码区划词捕捉
-    $('markdown-preview').addEventListener('mouseup', () => {
+    $('markdown-preview').addEventListener('mouseup', e => {
+        if (e.target.closest('.inline-block-editor-wrap')) return;
         requestAnimationFrame(() => {
             const ctx = getPreviewSelectionContext();
             if (ctx) showSelectionActionBar(ctx);
@@ -2405,8 +2978,33 @@ function bindEvents() {
         if (!e.target.closest('#selection-action-bar, #markdown-preview, #markdown-source')) {
             hideSelectionActionBar();
         }
+        if (state.activeInlineBlock
+            && !e.target.closest('.inline-block-editor-wrap, #preview-block-edit-chip, #save-file-btn, #markdown-preview')) {
+            closeInlineBlockEditor({ commit: true });
+        }
+        if (!$('inline-selection-editor')?.hidden
+            && !e.target.closest('#inline-selection-editor, #sel-inline-edit-btn')) {
+            hideInlineSelectionEditor();
+        }
     });
 
+    $('sel-inline-edit-btn')?.addEventListener('click', () => openInlineSelectionEditor(state.pendingSelection));
+    $('ise-close-btn')?.addEventListener('click', hideInlineSelectionEditor);
+    $('ise-cancel-btn')?.addEventListener('click', hideInlineSelectionEditor);
+    $('ise-apply-btn')?.addEventListener('click', () => commitInlineSelectionEdit(false));
+    $('ise-save-btn')?.addEventListener('click', () => commitInlineSelectionEdit(true));
+    $('ise-input')?.addEventListener('keydown', e => {
+        if (e.key === 'Escape') {
+            e.preventDefault();
+            hideInlineSelectionEditor();
+        } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            commitInlineSelectionEdit(false);
+        } else if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+            e.preventDefault();
+            commitInlineSelectionEdit(true);
+        }
+    });
     $('sel-open-chat-btn').addEventListener('click', () => openAgentChatPopover(state.pendingSelection));
     document.querySelectorAll('#selection-action-bar [data-quick-ask]').forEach(btn => {
         btn.addEventListener('click', () => {
