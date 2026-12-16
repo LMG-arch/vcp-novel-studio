@@ -1748,7 +1748,7 @@ body.novel-theme-paper .book-open-overlay.from-scroll .opening-pages-inner {
 
 .markdown-preview {
     position: relative;
-    padding: 24px clamp(24px, 4vw, 56px) 44px;
+    padding: 22px clamp(20px, 2.2vw, 36px) 44px;
     overflow-y: auto;
     font-family: 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
     font-size: var(--nv-reader-font-size, 18px);
@@ -1765,9 +1765,10 @@ body.novel-theme-paper .book-open-overlay.from-scroll .opening-pages-inner {
 .editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .preview-append-bar,
 .editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .preview-edit-marks-footer,
 .editor-body.mode-preview .markdown-preview:not(.bamboo-vertical-reader) > .inline-block-editor-wrap {
-    max-width: 840px;
-    margin-left: auto;
-    margin-right: auto;
+    width: 100%;
+    max-width: none;
+    margin-left: 0;
+    margin-right: 0;
 }
 
 .markdown-preview h1 { font-size: 1.58em; line-height: 1.38; margin: 0.4em 0 0.65em; }
@@ -2058,7 +2059,8 @@ body.novel-theme-paper .preview-mark-after {
     width: 100%;
     border-collapse: collapse;
     margin: 12px 0;
-    font-size: 13px;
+    font-size: clamp(13px, calc(var(--nv-reader-font-size, 18px) * 0.88), 26px);
+    line-height: 1.65;
 }
 
 .markdown-preview th, .markdown-preview td {
@@ -2067,7 +2069,11 @@ body.novel-theme-paper .preview-mark-after {
     text-align: left;
 }
 
-.markdown-preview th { background: var(--nv-code-bg); }
+.markdown-preview th {
+    background: var(--nv-code-bg);
+    word-break: keep-all;
+    overflow-wrap: break-word;
+}
 .markdown-preview blockquote {
     margin: 10px 0;
     padding: 8px 14px;
@@ -2198,6 +2204,7 @@ body.novel-theme-paper .preview-mark-after {
     top: 0;
     left: 0;
     transform-origin: 0 0;
+    will-change: transform;
 }
 
 .tl-edges {
@@ -2217,33 +2224,51 @@ body.novel-theme-paper .preview-mark-after {
     border-radius: 8px;
     background: var(--nv-panel-solid);
     border: 1.5px solid var(--node-color, var(--nv-accent));
-    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
     cursor: grab;
-    transition: transform 0.16s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+    transition: transform 0.14s ease, box-shadow 0.14s ease, opacity 0.14s ease;
     user-select: none;
     z-index: 2;
 }
 
 .tl-node:hover {
     transform: translateY(-2px);
-    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.35);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.32);
     z-index: 6;
 }
 
 .tl-node.dragging {
     cursor: grabbing;
     transition: none;
-    transform: scale(1.02);
-    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.48), 0 0 0 2px var(--node-color, var(--nv-accent));
+    will-change: transform;
+    box-shadow: 0 12px 28px rgba(0, 0, 0, 0.44), 0 0 0 2px var(--node-color, var(--nv-accent));
     z-index: 30;
 }
 
+.tl-viewport.tl-interacting .tl-node {
+    transition: none;
+}
+
+.tl-viewport.tl-interacting .tl-node:not(.dragging):hover {
+    transform: none;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.tl-viewport.tl-interacting .tl-edges,
+.tl-viewport.tl-interacting .tl-edge-hit {
+    pointer-events: none;
+}
+
 .tl-edge-group {
-    transition: opacity 0.16s ease;
+    transition: opacity 0.12s ease;
+}
+
+.tl-edges.has-focus .tl-edge-group:not(.highlighted) {
+    opacity: 0.2;
 }
 
 .tl-edge-group.dimmed {
-    opacity: 0.22;
+    opacity: 0.2;
 }
 
 .tl-edge-group.highlighted .tl-edge-line {
